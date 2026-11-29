@@ -37,6 +37,23 @@ class AntigravityQuotaTests(unittest.TestCase):
 
         self.assertEqual(names, ["Antigravity · Gemini 组"])
 
+    def test_claude_gpt_shared_pool_is_hidden_for_every_account(self):
+        pool = quota_report.agy_quota.CLAUDE_LABEL
+        gemini = quota_report.agy_quota.GEMINI_LABEL
+        rows = [
+            {"name": pool, "status": "ok", "used_pct": 100.0},
+            {"name": f"{pool} · one@example.invalid", "status": "ok", "used_pct": 50.0},
+            {"name": f"{gemini} · one@example.invalid", "status": "ok", "used_pct": 82.4},
+            {"name": f"{gemini} · two@example.invalid", "status": "ok", "used_pct": 0.0},
+        ]
+
+        names = [r["name"] for r in quota_report._visible_quota_rows(rows)]
+
+        self.assertEqual(names, [
+            f"{gemini} · one@example.invalid",
+            f"{gemini} · two@example.invalid",
+        ])
+
     def test_missing_cli_window_is_not_advertised_as_unlimited(self):
         row = {"name": quota_report.agy_quota.GEMINI_LABEL, "status": "ok",
                "source": quota_report.agy_quota.SOURCE, "used_pct": 22, "used_text": "22%",
@@ -264,7 +281,36 @@ class HtmlEscapingTests(unittest.TestCase):
 
         for raw_tag in ("<img", "<script>", "<b>", "<i>", "<u>", "<svg"):
             self.assertNotIn(raw_tag, rendered)
-        self.assertIn("&lt;script&gt;used&lt;/script&gt;", rendered)
+        self.assertIn("重置 &lt;b&gt;tomorrow&lt;/b&gt;", rendered)
+
+    def test_card_escapes_used_text_when_weekly_value_is_missing(self):
+        rendered = quota_report._card({
+            "name": "X",
+            "status": "ok",
+            "used_pct": None,
+            "used_text": "<script>used</script>",
+            "reset": "?",
+        })
+
+        self.assertIn("本周已用 &lt;script&gt;used&lt;/script&gt;", rendered)
+        self.assertNotIn("<script>", rendered)
+
+    def test_weekly_card_does_not_repeat_used_percentage(self):
+        card = quota_report._card({
+            "name": quota_report.agy_quota.GEMINI_LABEL,
+            "status": "ok",
+            "used_pct": 82.4,
+            "used_text": "82.4%",
+            "reset": "12-03 15:11",
+            "fiveh_pct": 0.0,
+            "fiveh_text": "0%",
+            "fiveh_reset": "11-30 03:30",
+        })
+
+        self.assertNotIn("本周已用 82.4%", card)
+        self.assertIn("重置 12-03 15:11", card)
+        self.assertNotIn("已用 0% · 重置 11-30 03:30", card)
+        self.assertIn("重置 11-30 03:30", card)
 
     def test_card_with_only_short_window_promotes_to_main_display(self):
         rendered = quota_report._card({
@@ -283,7 +329,9 @@ class HtmlEscapingTests(unittest.TestCase):
         self.assertNotIn(">—<", rendered)
         self.assertIn(">16%</div>", rendered)
         self.assertIn("剩 84%", rendered)
-        self.assertIn("5h 窗已用 16% · 重置 10-27 00:00", rendered)
+        self.assertIn("5h 窗周期配额", rendered)
+        self.assertIn("重置 10-27 00:00", rendered)
+        self.assertNotIn("5h 窗已用 16%", rendered)
 
     def test_error_card_escapes_name_and_status(self):
         rendered = quota_report._card({
@@ -965,6 +1013,7 @@ class CollectSourceTests(unittest.TestCase):
         ]
         with mock.patch.object(quota_report.sub2api_quota, "load_config", return_value=cfg), \
              mock.patch.object(quota_report.sub2api_quota, "collect", return_value=rows), \
+             mock.patch.object(quota_report.agy_quota, "collect_manager", return_value=[]), \
              mock.patch.object(quota_report.agy_quota, "collect", return_value=[]):
             names = [r["name"] for r in quota_report.collect()]
 

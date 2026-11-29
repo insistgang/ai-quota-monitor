@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """quota_report.py — AI 额度监控表（查询用量，不发送模型任务或主动重置额度）
 
-Codex、Kimi、MiniMax 通过 Sub2API 读取，Antigravity 共享额度由本机 agy CLI 读取。
+Codex、Kimi、MiniMax 通过 Sub2API 读取，Antigravity 共享额度优先读取本机 Antigravity Manager
+的账号文件（覆盖管理器接管的全部 Google 账号），管理器数据缺失时回落到已登录的 agy CLI。
 
 用法：
   python3 quota_report.py            # 终端表格
@@ -131,9 +132,15 @@ def _degrade_with_cache(rows: list[dict]) -> tuple[list[dict], list[str]]:
 
 
 def _quota_hidden(name: str | None) -> bool:
-    """隐藏已下线的 Grok、已停用的 Antigravity 组及已移除的豆包，历史展示同步过滤。"""
+    """隐藏已下线的 Grok、已停用的 Antigravity 组、已移除的豆包，以及不再对外展示的
+    Antigravity Claude / GPT-OSS 共享池；历史展示同步过滤。"""
     lowered = (name or "").strip().lower()
-    return "grok" in lowered or ("antigravity" in lowered and "claude" in lowered and "gemini" not in lowered) or ("豆包" in lowered and "codex" not in lowered)
+    return (
+        "grok" in lowered
+        or ("antigravity" in lowered and "claude" in lowered and "gemini" not in lowered)
+        or ("豆包" in lowered and "codex" not in lowered)
+        or lowered.startswith(agy_quota.CLAUDE_LABEL.casefold())
+    )
 
 
 def _subscription_hidden(name: str | None) -> bool:
@@ -169,7 +176,11 @@ def collect(*, retry_attempts: int = 0, retry_delay: float = 0) -> list[dict]:
     if config is None:
         raise sub2api_quota.ConfigError("尚未配置 Sub2API 额度数据源")
     rows = sub2api_quota.collect(config, retry_attempts=retry_attempts, retry_delay=retry_delay)
-    rows += agy_quota.collect(retry_attempts=retry_attempts, retry_delay=retry_delay)
+    agy_rows = agy_quota.collect_manager()
+    if not agy_rows:
+        # 管理器没有可用账号数据时，才回落到当前登录账号的 CLI 额度。
+        agy_rows = agy_quota.collect(retry_attempts=retry_attempts, retry_delay=retry_delay)
+    rows += agy_rows
     return _visible_quota_rows(rows)
 
 
@@ -387,7 +398,7 @@ def _provider_meta(raw_name: str) -> tuple[str, str, str]:
     low = (raw_name or "").lower()
     if "codex" in low:
         return ("codex", "OpenAI · Codex", "⚡")
-    if raw_name == agy_quota.CLAUDE_LABEL:
+    if raw_name.startswith(agy_quota.CLAUDE_LABEL):
         return ("claude", "Google Antigravity", "🎭")
     if "claude" in low:
         return ("claude", "Anthropic · Claude", "🎭")
@@ -417,9 +428,9 @@ def _card(r: dict, alert: dict | None = None) -> str:
         c = _color(pct)
         window_label = _html_text(r.get("fiveh_label", "5h 窗"))
         win_tag_label = f"⏱️ {window_label}周期配额"
-        meta_line = f"{window_label}已用 {pct_txt} · 重置 {_html_text(r.get('fiveh_reset', '?'))}"
+        meta_line = f"重置 {_html_text(r.get('fiveh_reset', '?'))}"
         fiveh = ""
-        if r.get("source") != agy_quota.SOURCE:
+        if r.get("source") not in agy_quota.SOURCES:
             fiveh = (
                 '<div class="sub-box single-win">'
                 '<div class="sub-head"><span class="sub">♾️ 周期配额模式</span>'
@@ -432,7 +443,13 @@ def _card(r: dict, alert: dict | None = None) -> str:
         rem_txt = f"剩 {rem:g}%" if rem is not None else ""
         c = _color(pct)
         win_tag_label = "📅 本周额度（周窗口）"
-        meta_line = f"本周已用 {_html_text(r.get('used_text', '?'))} · 重置 {_html_text(r.get('reset', '?'))}"
+        reset_txt = _html_text(r.get("reset", "?"))
+        # 大号百分比已展示周用量，meta 行不再重复，只留重置时间；无周额度时才退回用量文案。
+        meta_line = (
+            f"重置 {reset_txt}"
+            if pct is not None
+            else f"本周已用 {_html_text(r.get('used_text', '?'))} · 重置 {reset_txt}"
+        )
         fiveh = ""
         if r.get("fiveh_text"):
             fp = r.get("fiveh_pct")
@@ -441,6 +458,11 @@ def _card(r: dict, alert: dict | None = None) -> str:
             f_rem_badge = f"<span class='sub-rem'>剩 {f_rem:g}%</span>" if f_rem is not None else ""
             f_pct_badge = f"<span class='sub-pct' style='color:{fc}'>{fp:g}%</span>" if fp is not None else ""
             f_exh = " exhausted" if (fp is not None and fp >= 100) else ""
+            f_meta = (
+                f"重置 {_html_text(r.get('fiveh_reset', '?'))}"
+                if fp is not None
+                else f"已用 {_html_text(r['fiveh_text'])} · 重置 {_html_text(r.get('fiveh_reset', '?'))}"
+            )
             raw_fiveh_label = r.get("fiveh_label", "5h 窗")
             fiveh_title = (
                 "5h 限流窗"
@@ -449,8 +471,8 @@ def _card(r: dict, alert: dict | None = None) -> str:
             )
             fiveh = f"""<div class="sub-box{f_exh}"><div class="sub-head"><span class="sub">⚡ {fiveh_title}</span><span class="sub-stats">{f_pct_badge}{f_rem_badge}</span></div>
 <div class="bar small"><div class="fill" style="width:{min(100, max(0, fp or 0))}%;background:{fc}"></div></div>
-<div class="meta">已用 {_html_text(r['fiveh_text'])} · 重置 {_html_text(r.get('fiveh_reset', '?'))}</div></div>"""
-        elif r.get("source") != agy_quota.SOURCE:
+<div class="meta">{f_meta}</div></div>"""
+        elif r.get("source") not in agy_quota.SOURCES:
             fiveh = (
                 '<div class="sub-box single-win">'
                 '<div class="sub-head"><span class="sub">♾️ 独立周配额池</span>'
@@ -1572,7 +1594,7 @@ tr:last-child td{{border-bottom:0}}
 [data-provider="proxy"] .pbadge{{color:#fcd34d;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.24)}}
 [data-provider="deepseek"] .pbadge{{color:#7dd3fc;background:rgba(14,165,233,.12);border-color:rgba(14,165,233,.24)}}
 [data-provider="apple"] .pbadge{{color:#e2e8f0;background:rgba(148,163,184,.14);border-color:rgba(148,163,184,.28)}}
-.name{{font-size:15.5px;font-weight:650;color:#f0f6fc;letter-spacing:-.01em;line-height:1.3;word-break:break-word}}
+.name{{font-size:15.5px;font-weight:650;color:#f0f6fc;letter-spacing:-.01em;line-height:1.3;word-break:break-word;min-height:2.6em}}
 .win-label{{font-size:11px;font-weight:600;color:#8b949e;letter-spacing:.01em;margin-bottom:2px}}
 .pill{{font-size:11px;font-weight:600;padding:3px 9px;border-radius:99px;letter-spacing:.02em;flex-shrink:0;border:1px solid transparent;margin-top:2px}}
 .pill.ok{{background:rgba(63,185,80,.12);color:#3fb950;border-color:rgba(63,185,80,.28)}}

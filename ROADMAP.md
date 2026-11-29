@@ -2,12 +2,17 @@
 
 ## 当前状态
 
-- 通过 SSH 读取 6 个 Sub2API 账号（OpenAI ×3、Kimi ×2、MiniMax），通过本机 `agy` CLI 读取 Gemini、Claude / GPT-OSS 两个共享额度池，私有映射位于 `~/.cache/ai-quota-monitor/sub2api.json`（权限 `0600`）。说明见 [Sub2API 额度接入](docs/sub2api-quota.md)。
+- 通过 SSH 读取 6 个 Sub2API 账号（OpenAI ×3、Kimi ×2、MiniMax），通过本机 Antigravity Manager 的账号文件读取其接管的 3 个 Google 账号的 Gemini 共享额度池（管理器不可用时回落到已登录 `agy` CLI），私有映射位于 `~/.cache/ai-quota-monitor/sub2api.json`（权限 `0600`）。说明见 [Sub2API 额度接入](docs/sub2api-quota.md)。
+- Antigravity 的 Claude / GPT-OSS 共享池仍在 `collect_manager` 中读取，但由展示层 `_quota_hidden` 统一隐藏（卡片、每日消耗与历史同步过滤），自 2026-11-29 起不在公开页出现。
 - 旧本机采集器（豆包 Chrome DOM、Grok、本机 CLI 采集及 `QUOTA_SOURCE=local` 分支）已全部移除；历史底账中停用/隐藏账号通过展示层过滤保留历史隔离。
 - 财务盘点与公开脱敏映射统一由 `~/.cache/ai-quota-monitor/finance.json`（权限 `0600`）驱动：公开页面（概览、每日消耗、订阅账单）对邮箱、实名、银行名与私有账号标识全量脱敏，源码不含硬编码昵称。
 - 订阅账单页卡片与近期到期 KPI 已纳入非 AI 服务续费监测（如 `ikuuu` 到期提醒）。
 
 ## 最近完成
+
+- 2026-11-29 23:40 按本人要求只展示 3 个 Gemini 账号，并做一轮卡片 UI 优化：`_quota_hidden` 增加 `Claude / GPT-OSS · 共享额度` 前缀过滤（仅展示层，采集不变，历史同步隐藏），公开页回到 9 张卡；卡片主 meta 行去掉与大号百分比重复的“本周已用 X%”，5h 子框同样只留重置时间；共享模型清单只列前 3 个并附“等 N 个”，避免同一行卡片高矮不齐；`.name` 预留两行高度，使同一行的百分比与进度条对齐。新增 3 项回归测试（共享池隐藏、百分比不重复、模型清单摘要），测试数 143 → 147，同步中英文 README。
+
+- 2026-11-29 22:05 手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布，本次使用工作区尚未提交的 Antigravity Manager 采集改写（`agy_quota.py` 新增 `collect_manager`、`quota_report.py` 改为优先读管理器账号文件）：Antigravity 侧由 CLI 的 3 个匿名额度组变为 3 个 Google 账号 × 2 个共享池共 6 行，公开页来源总数 9 → 12 行。12 行全部新鲜（数据时间 11-29 22:01—22:02），无失败来源、无旧快照兜底；生成 22:02 快照，推送提交 `9579618`（前两次 push 报 `SSL_ERROR_SYSCALL`，第三次成功），GitHub Pages 构建状态 `built`，线上三页与本地发布产物 SHA-256 一致。源端既有缺项保持：Codex · phwdrvocd09162@hotmail.com 无 5h 行、MiniMax 无周额度，均上游不提供。该采集改写仍未提交到仓库，定时任务若在代码回滚后运行会退回旧的 CLI 口径。
 
 - 2026-11-22 15:25 先只查（`scripts/quota-check.sh`，不写底账、不推送）后手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布：9 个来源（Sub2API 6 个账号 + Antigravity CLI 3 个额度组）全部新鲜（数据时间 15:25），无失败来源、无旧快照兜底；生成 15:25 快照，推送提交 `05b38b5`，GitHub Pages 构建状态 `built`，线上三页与本地发布产物 SHA-256 逐一一致。仍有两处源端缺项：Gemini · 4 Argon 无 5h 窗口数据（Antigravity CLI 对该组不提供 5h 桶）、Codex · phwdrvocd09162@hotmail.com 无 5h 行（上游未提供），均非采集失败。本次未改动采集代码。
 
@@ -54,6 +59,8 @@
 
 
 ## 最近验证
+
+- 2026-11-29 22:06 `--publish` 单轮采集未出现来源失败或「沿用上次快照」提示，12 行数据时间同为 11-29 22:01—22:02，底账新增 12 行。`git ls-remote` 确认远端 `refs/heads/main` 为 `9579618def3d7877aaa2084c61f0b2c8cc552074`；`gh api repos/insistgang/ai-quota-monitor/pages/builds/latest` 返回该 commit、状态 `built`（14:03:55Z building → 14:04:33Z built）；`curl` 抓取 https://insistgang.top/ai-quota-monitor/ 三页与 `docs/` 对应产物 SHA-256 逐一一致，线上概览快照时间为 2026-11-29 22:02。
 
 - 2026-11-22 15:25 只查与 `--publish` 两轮采集均未出现来源失败或「沿用上次快照」提示，9 个来源数据时间同为 11-22 15:25；底账增至 11598 行（本次快照新增 9 行）。`gh api` 确认最新 Pages 构建 commit 为 `05b38b5`、状态 `built`（15:25:44 building → 15:26:19 built）；`curl` 抓取 https://insistgang.top/ai-quota-monitor/ 三页与 `docs/index.html`、`docs/history.html`、`docs/subscriptions.html` 的 SHA-256 逐一一致，线上概览快照时间为 2026-11-22 15:25。提交前工作区仅剩本 ROADMAP 一处待提交改动，已随本次提交一并写入。
 

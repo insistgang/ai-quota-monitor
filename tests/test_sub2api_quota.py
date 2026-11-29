@@ -193,10 +193,26 @@ class MonitorIntegrationTests(unittest.TestCase):
         expected = remote_rows + local_rows
         with mock.patch.object(quota_report.sub2api_quota, "load_config", return_value=config), \
              mock.patch.object(quota_report.sub2api_quota, "collect", return_value=remote_rows) as remote_collect, \
+             mock.patch.object(quota_report.agy_quota, "collect_manager", return_value=[]) as manager_collect, \
              mock.patch.object(quota_report.agy_quota, "collect", return_value=local_rows) as local_collect:
             self.assertEqual(quota_report.collect(retry_attempts=1, retry_delay=2), expected)
         remote_collect.assert_called_once_with(config, retry_attempts=1, retry_delay=2)
+        manager_collect.assert_called_once_with()
         local_collect.assert_called_once_with(retry_attempts=1, retry_delay=2)
+
+    def test_collect_prefers_manager_accounts_over_the_signed_in_cli(self):
+        config = {"accounts": [account()]}
+        remote_rows = [{"name": "MiniMax", "status": "ok", "source": "sub2api"}]
+        manager_rows = [{"name": f"{quota_report.agy_quota.GEMINI_LABEL} · a@example.invalid",
+                         "status": "ok", "source": "antigravity_manager"}]
+        with mock.patch.object(quota_report.sub2api_quota, "load_config", return_value=config), \
+             mock.patch.object(quota_report.sub2api_quota, "collect", return_value=remote_rows), \
+             mock.patch.object(quota_report.agy_quota, "collect_manager", return_value=manager_rows), \
+             mock.patch.object(quota_report.agy_quota, "collect") as local_collect:
+            rows = quota_report.collect(retry_attempts=1, retry_delay=2)
+        local_collect.assert_not_called()
+        self.assertEqual([r["name"] for r in rows],
+                         ["MiniMax", f"{quota_report.agy_quota.GEMINI_LABEL} · a@example.invalid"])
 
     def test_invalid_configuration_stops_before_writing_history_or_pages(self):
         with mock.patch.object(quota_report.sys, "argv", ["quota_report.py", "--log", "--html"]), \

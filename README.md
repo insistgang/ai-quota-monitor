@@ -2,7 +2,7 @@
   简体中文 · <a href="./README_EN.md">English</a>
 </p>
 
-<!-- README_SYNC: source=working-tree; updated=2026-11-18 -->
+<!-- README_SYNC: source=working-tree; updated=2026-11-29 -->
 
 <div align="center">
 
@@ -28,7 +28,7 @@ AI 编程账号的额度散在各个客户端和网页里：有的只显示 5 �
 
 AI Quota Monitor 把这些数字收成一张表和三个网页：一条命令汇总多个账号的**周额度、5 小时短时窗口和重置时间**，同时产出终端表格、本地卡片式仪表盘和三个公开静态页。
 
-Codex、Kimi、MiniMax 经 SSH 在 Sub2API 服务器内查询。Antigravity 直接读取本机已登录的 `agy` CLI：按实际返回的模型组显示共享额度，不为单个模型虚构独立额度。两种采集方式都不发送模型任务、不触发额度重置。
+Codex、Kimi、MiniMax 经 SSH 在 Sub2API 服务器内查询。Antigravity 读取本机 Antigravity Manager 的账号文件：覆盖管理器接管的全部 Google 账号，每个账号展示 Gemini 共享池的周窗和 5 小时窗（同一账号的 Claude / GPT-OSS 共享池仍可读到，但自 2026-11-29 起不再上页）。两种采集方式都不发送模型任务、不触发额度重置。
 
 **📊 线上快照（每天 9:30–23:30 每小时更新）**：https://insistgang.top/ai-quota-monitor/
 
@@ -88,7 +88,7 @@ open quota-dashboard.html           # open it in a browser
 
 要在真实环境采集，还需要先配置 Sub2API 私有映射（`~/.cache/ai-quota-monitor/sub2api.json`，权限 `0600`）。配置缺失时程序会直接报错并以退出码 2 结束，不会拿空数据凑一份快照。配置结构与服务器权限要求见 [Sub2API 额度接入](docs/sub2api-quota.md)。
 
-Antigravity 为可选来源。在同一个系统用户下安装并登录 `agy` 后即可采集，无需在 Sub2API 添加账号。`agy --print "/usage" --output-format json` 应返回结构化额度；已在 CLI 1.5.10 实测。程序从 `PATH` 或 `~/.local/bin/agy` 查找 CLI，找不到时只采集 Sub2API。
+Antigravity 为可选来源。在同一个系统用户下安装 Antigravity Manager 后即可采集：程序先调用管理器的 `am refresh`（只读额度查询）刷新数据，再读取 `~/.antigravity_tools/` 下的账号文件，每个账号的 Gemini 共享池各成一张卡。管理器不可用时回落到已登录的 `agy` CLI，只显示当前登录账号。
 
 常用命令：
 
@@ -144,10 +144,10 @@ python3 quota_report.py --serve    # local server mode: http://127.0.0.1:8788 wi
 | Kimi for Coding（双账号） | Sub2API CN 账号额度接口，读取 5h／周窗口 |
 | Codex（OpenAI 账号） | 在服务器内使用 Sub2API 当前凭据 GET 官方用量；按实际窗口时长区分 5h／7 天 |
 | MiniMax | Sub2API CN 账号额度接口；只显示上游本次实际返回的 5h／周窗口 |
-| Antigravity（Gemini、Claude / GPT-OSS、Gemini 4 Argon） | 本机 CLI 的分组额度，展示实际返回的周窗、5 小时窗及重置时间 |
+| Antigravity（Gemini） | 本机 Antigravity Manager 的账号文件，按账号显示实际返回的周窗、5 小时窗及重置时间；管理器数据缺失时回落到已登录 CLI |
 | 非 AI 服务（如 ikuuu） | 从私有财务记录读取到期日期并纳入订阅页与概览紧急提醒 |
 
-当前快照覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1）及 3 个 Antigravity 额度组：Gemini 与 Claude / GPT-OSS 共享池各有周窗和 5 小时窗，Gemini 4 Argon 为单独的周额度。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
+当前快照覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1）及 Antigravity Manager 接管的 3 个 Google 账号的 Gemini 共享池，共 9 张卡。同一账号的 Claude / GPT-OSS 共享池仍会被采集，但由展示层统一隐藏，历史记录也不再出现。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
 
 ## 定时自动跑（macOS launchd）
 
@@ -169,7 +169,7 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 
 ## 隐私与安全
 
-- Sub2API 查询在服务器内完成；Antigravity 只调用已登录 CLI 的额度命令，不读取或复制本机 OAuth 凭据
+- Sub2API 查询在服务器内完成；Antigravity 只读取 Antigravity Manager 的账号额度文件和 `am refresh` 的只读刷新结果，不读取或复制 OAuth 凭据（`am list --json` 会带 token，程序不调用）
 - 不打印或缓存 key、token、管理员密码摘要；服务器内短期认证只存在于采集进程内存，SSH 只带回允许的额度字段
 - 本地静态看板、实时服务和公开网页均默认打码邮箱（如 `f***@163.com`），公开页额外应用 `finance.json` 的 `public_replacements` 剔除实名、银行与私有账号昵称；本地底账保留原始账号标识用于连续统计
 - `quota-log.csv`、`quota-dashboard.html` 含你的用量数据，已在 `.gitignore` 排除，不会误传
@@ -190,7 +190,7 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 | Bash | `publish.sh`、`scripts/*.sh` | 手动发布与 launchd 入口 |
 | SSH | 本机 → Sub2API 服务器 | 无交互登录，把受限查询脚本送过去执行 |
 | Sub2API | 额度来源 | 需服务器上 Python 3、Docker 与读取 `sub2api-db` 的权限 |
-| `agy`（可选） | 本机 Antigravity 额度 | 原生 JSON 状态命令，无需终端自动化 |
+| Antigravity Manager / `agy`（可选） | 本机 Antigravity 额度 | 管理器账号文件 + `am refresh` 只读刷新；回落时用 CLI 的原生 JSON 状态命令 |
 | macOS launchd | 定时发布 | 每天 9:30–23:30 每小时一次 |
 | GitHub Pages | 公开三页 | 从 `main` 分支的 `docs/` 目录构建 |
 
@@ -199,7 +199,7 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 ```text
 ai-quota-monitor/
 ├── quota_report.py              # 汇总额度、每日计算、HTML 生成
-├── agy_quota.py                 # 本机 Antigravity 共享额度查询
+├── agy_quota.py                 # 本机 Antigravity 额度（Manager 账号文件 + CLI 回落）
 ├── sub2api_quota.py             # 私有映射、SSH 读取、窗口校验、账号级重试
 ├── publish_runtime.py           # 唯一的生成、提交、推送流程
 ├── publish.sh                   # 手动发布入口
@@ -216,7 +216,7 @@ ai-quota-monitor/
 │   └── assets/                  # README 用的真实页面截图
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd 计划任务模板
-├── tests/                       # 129 项回归测试
+├── tests/                       # 147 项回归测试
 ├── README.md / README_EN.md     # 中英文说明
 ├── ROADMAP.md                   # 进度与验证记录
 └── LICENSE
@@ -232,7 +232,7 @@ python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runt
 bash -n publish.sh scripts/*.sh
 ```
 
-129 项测试覆盖额度计算、CLI 解析、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
+147 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
 
 > 数据源说明最后核对时间：2026-11-18。
 

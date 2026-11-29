@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -155,6 +156,153 @@ class AgQuotaTests(unittest.TestCase):
         row = agy_quota._group_row(group, agy_quota.GEMINI_LABEL, NOW)
         self.assertEqual(row["used_pct"], 4)
         self.assertNotIn("secret", row["note"])
+
+
+def manager_group(name="Gemini Models",
+                 description="Models within this group: Gemini 4 Hydrogen, Gemini 3.8 Flash",
+                 weekly=None, fiveh=None):
+    buckets = []
+    if weekly is not None:
+        buckets.append({"window": "weekly", "remaining_fraction": weekly[0], "reset_time": weekly[1]})
+    if fiveh is not None:
+        buckets.append({"window": "5h", "remaining_fraction": fiveh[0], "reset_time": fiveh[1]})
+    return {"display_name": name, "description": description, "buckets": buckets}
+
+
+class AgManagerQuotaTests(unittest.TestCase):
+    """Antigravity Manager 的本地账号文件：覆盖管理器接管的全部账号。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        (self.base / "accounts").mkdir()
+
+    def write_account(self, account_id, email, groups, *, disabled=False, last_updated=None):
+        quota = {"quota_groups": groups, "last_updated": last_updated or int(NOW.timestamp())}
+        (self.base / "accounts" / f"{account_id}.json").write_text(
+            json.dumps({"id": account_id, "email": email, "token": "private-token",
+                        "quota": quota}), encoding="utf-8")
+        return {"id": account_id, "email": email, "disabled": disabled}
+
+    def write_index(self, accounts, current_id=None):
+        (self.base / "accounts.json").write_text(
+            json.dumps({"version": "2.0", "accounts": accounts,
+                        "current_account_id": current_id}), encoding="utf-8")
+
+    def test_every_managed_account_gets_its_own_row(self):
+        first = self.write_account("a1", "one@example.invalid", [
+            manager_group(weekly=(0.35, WEEK_RESET.isoformat().replace("+00:00", "Z")),
+                          fiveh=(0.75, SHORT_RESET.isoformat().replace("+00:00", "Z"))),
+            manager_group(name="Claude and GPT models",
+                          description="Models within this group: Claude Sonnet 4.6, GPT-OSS 120B",
+                          weekly=(1.0, WEEK_RESET.isoformat().replace("+00:00", "Z"))),
+        ])
+        second = self.write_account("a2", "two@example.invalid", [
+            manager_group(weekly=(1.0, WEEK_RESET.isoformat().replace("+00:00", "Z"))),
+        ])
+        self.write_index([first, second])
+
+        rows = agy_quota.collect_manager(manager_dir=self.base, refresh=False)
+
+        self.assertEqual([r["name"] for r in rows], [
+            f"{agy_quota.GEMINI_LABEL} · one@example.invalid",
+            f"{agy_quota.CLAUDE_LABEL} · one@example.invalid",
+            f"{agy_quota.GEMINI_LABEL} · two@example.invalid",
+        ])
+        self.assertTrue(all(r["source"] == agy_quota.MANAGER_SOURCE for r in rows))
+        self.assertEqual((rows[0]["used_pct"], rows[0]["fiveh_pct"]), (65.0, 25.0))
+        self.assertEqual(rows[0]["reset"], WEEK_RESET.astimezone().strftime("%m-%d %H:%M"))
+        self.assertIn("Antigravity Manager", rows[0]["note"])
+        self.assertNotIn("private-token", json.dumps(rows))
+
+    def test_long_model_list_is_summarised_in_note(self):
+        models = "Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Argon, Gemini 4 Hydrogen"
+        row = agy_quota._group_row(
+            {"name": "Gemini 4 models", "description": f"Models within this group: {models}",
+             "buckets": [{"window": "weekly", "remaining_fraction": 0.5,
+                          "reset_time": "2026-12-03T15:11:00Z"}]},
+            agy_quota.GEMINI_LABEL,
+            dt.datetime(2026, 11, 29, 22, 0, tzinfo=dt.timezone.utc),
+        )
+
+        self.assertIsNotNone(row)
+        self.assertIn("共享模型：Gemini 4 Neon、Gemini 4 Carbon、Gemini 4 Argon 等 4 个", row["note"])
+
+    def test_current_account_is_marked(self):
+        account = self.write_account("a1", "one@example.invalid", [
+            manager_group(weekly=(0.5, WEEK_RESET.isoformat().replace("+00:00", "Z")))])
+        self.write_index([account], current_id="a1")
+        rows = agy_quota.collect_manager(manager_dir=self.base, refresh=False)
+        self.assertTrue(rows[0]["note"].startswith("当前活动账号"))
+
+    def test_disabled_account_is_skipped(self):
+        active = self.write_account("a1", "one@example.invalid", [
+            manager_group(weekly=(0.5, WEEK_RESET.isoformat().replace("+00:00", "Z")))])
+        off = self.write_account("a2", "two@example.invalid", [
+            manager_group(weekly=(0.5, WEEK_RESET.isoformat().replace("+00:00", "Z")))], disabled=True)
+        self.write_index([active, off])
+        rows = agy_quota.collect_manager(manager_dir=self.base, refresh=False)
+        self.assertEqual([r["name"] for r in rows],
+                         [f"{agy_quota.GEMINI_LABEL} · one@example.invalid"])
+
+    def test_unknown_group_stays_hidden(self):
+        account = self.write_account("a1", "one@example.invalid", [
+            manager_group(name="Internal Experiment Bucket",
+                          description="Models within this group: Gemini 4 Hydrogen",
+                          weekly=(0.5, WEEK_RESET.isoformat().replace("+00:00", "Z")))])
+        self.write_index([account])
+        rows = agy_quota.collect_manager(manager_dir=self.base, refresh=False)
+        self.assertEqual(rows, [])
+
+    def test_expired_short_window_is_dropped(self):
+        account = self.write_account("a1", "one@example.invalid", [
+            manager_group(weekly=(0.5, WEEK_RESET.isoformat().replace("+00:00", "Z")),
+                          fiveh=(0.0, (NOW - dt.timedelta(seconds=1)).isoformat().replace("+00:00", "Z")))])
+        self.write_index([account])
+        rows = agy_quota.collect_manager(manager_dir=self.base, refresh=False)
+        self.assertEqual(rows[0]["used_pct"], 50.0)
+        self.assertNotIn("fiveh_pct", rows[0])
+
+    def test_missing_or_broken_manager_files_return_no_rows(self):
+        self.assertEqual(agy_quota.collect_manager(manager_dir=self.base / "absent", refresh=False), [])
+        (self.base / "accounts.json").write_text("{not json", encoding="utf-8")
+        self.assertEqual(agy_quota.collect_manager(manager_dir=self.base, refresh=False), [])
+
+    def test_old_manager_data_is_marked_expired_and_keeps_the_budget(self):
+        old = NOW - dt.timedelta(hours=5)
+        account = self.write_account("a1", "one@example.invalid", [
+            manager_group(weekly=(0.5, (old + dt.timedelta(days=2)).isoformat().replace("+00:00", "Z")))],
+            last_updated=int(old.timestamp()))
+        self.write_index([account])
+        rows = agy_quota.collect_manager(manager_dir=self.base, refresh=False)
+        self.assertTrue(rows[0]["stale"])
+        self.assertFalse(rows[0]["retryable"])
+        self.assertIn("超过 3 小时未刷新", rows[0]["note"])
+
+    def test_refresh_failure_still_returns_the_stored_rows(self):
+        account = self.write_account("a1", "one@example.invalid", [
+            manager_group(weekly=(0.5, WEEK_RESET.isoformat().replace("+00:00", "Z")))])
+        self.write_index([account])
+        with mock.patch.object(agy_quota, "refresh_manager_quota", return_value=False) as refresh:
+            rows = agy_quota.collect_manager(manager_dir=self.base)
+        refresh.assert_called_once_with()
+        self.assertEqual(len(rows), 1)
+
+
+class AgManagerRefreshTests(unittest.TestCase):
+    def test_missing_manager_binary_is_reported_as_no_refresh(self):
+        with mock.patch.object(agy_quota, "_manager_bin", return_value=None):
+            self.assertFalse(agy_quota.refresh_manager_quota())
+
+    def test_refresh_runs_the_manager_cli_without_leaking_its_output(self):
+        result = subprocess.CompletedProcess([], 0, stdout="private-account-details")
+        with mock.patch.object(agy_quota, "_manager_bin", return_value="/example/am"), \
+             mock.patch.object(agy_quota.subprocess, "run", return_value=result) as run:
+            self.assertTrue(agy_quota.refresh_manager_quota())
+        self.assertEqual(run.call_args.args[0], ["/example/am", "refresh"])
+        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        self.assertNotIn("private-account-details", str(run.call_args.kwargs.get("stdout")))
 
 
 if __name__ == "__main__":
