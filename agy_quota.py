@@ -257,8 +257,9 @@ def collect_manager(*, manager_dir: Path | None = None, refresh: bool = True) ->
     marked as expired instead of pretending to be live.
     """
     base = Path(manager_dir) if manager_dir is not None else _manager_dir()
+    refresh_failed = False
     if refresh:
-        refresh_manager_quota()
+        refresh_failed = not refresh_manager_quota()
     index = _read_json(base / "accounts.json")
     if not isinstance(index, dict):
         return []
@@ -309,5 +310,10 @@ def collect_manager(*, manager_dir: Path | None = None, refresh: bool = True) ->
                 row["stale"] = True
                 row["retryable"] = False
                 row["note"] = f"管理器数据超过 3 小时未刷新 · {row['note']}"
+            if refresh_failed:
+                # 保留管理器的本地值，但明确显示本次刷新失败，不把缓存当作新鲜数据。
+                row["stale"] = True
+                row["retryable"] = False
+                row["note"] = f"管理器刷新失败，沿用本地缓存 · {row['note']}"
             rows.append(row)
     return rows

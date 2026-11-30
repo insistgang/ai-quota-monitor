@@ -10,6 +10,10 @@
 
 ## 最近完成
 
+- 2026-12-01：管理器刷新失败时，缓存行会显示刷新失败并标记为过期，即使缓存时间仍在三小时内。使用近期缓存与失败刷新的隔离样例验证。
+
+- 2026-11-30 00:50 手动执行额度采集与发布，生成 9 行快照并推送提交 `b00012c`；采集输出未报告失败或缓存，Manager 的异常检测缺口仍待修复。
+
 - 2026-11-29 23:24 按本人要求只展示 3 个 Antigravity Gemini 账号，并做一轮卡片 UI 优化：`_quota_hidden` 增加 `Claude / GPT-OSS · 共享额度` 前缀过滤（仅展示层，采集不变，每日消耗与历史同步隐藏），公开页从 12 张回到 9 张；卡片主 meta 行去掉与大号百分比重复的“本周已用 X%”，5h 子框同样只留重置时间；共享模型清单只列前 3 个并附“等 N 个”，避免同一行卡片高矮不齐；`.name` 预留两行高度，使同一行的百分比与进度条对齐。新增 3 项回归测试（共享池隐藏、百分比不重复、模型清单摘要），测试数 143 → 147。代码提交 `f54b807`，随后的发布快照提交 `d98d452`，GitHub Pages 构建状态 `built`，线上三页与本地发布产物 SHA-256 一致。
 
 - 2026-11-29 22:05 手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布，本次使用工作区尚未提交的 Antigravity Manager 采集改写（`agy_quota.py` 新增 `collect_manager`、`quota_report.py` 改为优先读管理器账号文件）：Antigravity 侧由 CLI 的 3 个匿名额度组变为 3 个 Google 账号 × 2 个共享池共 6 行，公开页来源总数 9 → 12 行。12 行全部新鲜（数据时间 11-29 22:01—22:02），无失败来源、无旧快照兜底；生成 22:02 快照，推送提交 `9579618`（前两次 push 报 `SSL_ERROR_SYSCALL`，第三次成功），GitHub Pages 构建状态 `built`，线上三页与本地发布产物 SHA-256 一致。源端既有缺项保持：Codex · phwdrvocd09162@hotmail.com 无 5h 行、MiniMax 无周额度，均上游不提供。该采集改写当时仅在工作区，已于 23:24 随 `f54b807` 入库。
@@ -59,6 +63,8 @@
 
 
 ## 最近验证
+
+- 2026-11-30 00:50 核对远端 `main` 为 `b00012c`，GitHub Pages 构建状态为 `built`，线上概览快照时间为 00:50；本次未逐页核对哈希。
 
 - 2026-11-29 23:25 UI 改版验收：147 项回归测试、`py_compile`、`bash -n` 均通过；本地预览截图确认卡片标题预留两行、同一行百分比与进度条对齐、主 meta 不再重复周用量；`grep` 确认 `docs/index.html` 与 `docs/history.html` 中 `Claude / GPT-OSS` 出现次数均为 0。`git ls-remote` 确认远端 main 为 `d98d452b864122c8996e39cab856c16466644290`；`gh api` 显示该 commit 的 Pages 构建 `built`；`curl` 抓取线上三页与 `docs/` 产物 SHA-256 逐一一致，线上快照时间 2026-11-29 23:24。快照本轮 9 行均新鲜（数据时间 11-29 23:24），无失败来源、无旧快照兜底。
 - 2026-11-29 22:06 `--publish` 单轮采集未出现来源失败或「沿用上次快照」提示，12 行数据时间同为 11-29 22:01—22:02，底账新增 12 行。`git ls-remote` 确认远端 `refs/heads/main` 为 `9579618def3d7877aaa2084c61f0b2c8cc552074`；`gh api repos/insistgang/ai-quota-monitor/pages/builds/latest` 返回该 commit、状态 `built`（14:03:55Z building → 14:04:33Z built）；`curl` 抓取 https://insistgang.top/ai-quota-monitor/ 三页与 `docs/` 对应产物 SHA-256 逐一一致，线上概览快照时间为 2026-11-29 22:02。

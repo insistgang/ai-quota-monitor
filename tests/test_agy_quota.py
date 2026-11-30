@@ -280,7 +280,7 @@ class AgManagerQuotaTests(unittest.TestCase):
         self.assertFalse(rows[0]["retryable"])
         self.assertIn("超过 3 小时未刷新", rows[0]["note"])
 
-    def test_refresh_failure_still_returns_the_stored_rows(self):
+    def test_refresh_failure_marks_recent_stored_rows_stale(self):
         account = self.write_account("a1", "one@example.invalid", [
             manager_group(weekly=(0.5, WEEK_RESET.isoformat().replace("+00:00", "Z")))])
         self.write_index([account])
@@ -288,6 +288,9 @@ class AgManagerQuotaTests(unittest.TestCase):
             rows = agy_quota.collect_manager(manager_dir=self.base)
         refresh.assert_called_once_with()
         self.assertEqual(len(rows), 1)
+        self.assertIs(rows[0].get("stale"), True)
+        self.assertIs(rows[0].get("retryable"), False)
+        self.assertIn("管理器刷新失败", rows[0]["note"])
 
 
 class AgManagerRefreshTests(unittest.TestCase):
