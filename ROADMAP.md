@@ -10,6 +10,12 @@
 
 ## 最近完成
 
+- 2026-12-06 23:16 手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布：9 行快照全部新鲜（数据时间 23:16），无失败来源、无旧快照兜底；推送提交 `b7fa474`，GitHub Pages 构建状态 `built`，线上三页与本地发布产物 SHA-256 逐一一致。当轮唯一 5h 窗满载来源为 Kimi · 本人（948/年）（已用 100%，23:18 重置）。
+
+- 2026-12-05 19:30 launchd 定时发布正常执行并推送提交 `0331051`，GitHub Pages 构建状态 `built`；19:59 手动只查（`scripts/quota-check.sh`，不写底账、不推送）显示 9 行来源全部新鲜。
+
+- 2026-12-05 13:33 手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布：8 行快照全部新鲜（数据时间 13:33），无失败来源、无旧快照兜底；推送提交 `5437766`，GitHub Pages 构建状态 `built`，线上三页与本地发布产物 SHA-256 逐一一致。同轮发现采集层缺口：Antigravity Manager 的 `jief1099@gmail.com` 账号文件在 12-03 13:00 至 12-05 19:00 期间缺少 `quota_groups` 字段（只剩扁平 `models` 列表），而 `collect_manager` 以该字段为准，导致该账号被静默丢弃且不产生任何失败提示（公开页由 9 行降为 8 行）；19:30 快照起管理器恢复写入该字段，账号重新出现（9 行）。该缺口属待修复的采集容错问题。
+
 - 2026-12-01：管理器刷新失败时，缓存行会显示刷新失败并标记为过期，即使缓存时间仍在三小时内。使用近期缓存与失败刷新的隔离样例验证。
 
 - 2026-11-30 00:50 手动执行额度采集与发布，生成 9 行快照并推送提交 `b00012c`；采集输出未报告失败或缓存，Manager 的异常检测缺口仍待修复。
@@ -41,32 +47,19 @@
 - 2026-11-15 06:23 重拍 README 三张页面截图：由 1280×900 视口截图改为整页截图，额度概览从缺 6 张卡片变为完整页面（含 KPI 条、快刷新提醒、9 张卡片与最近两日消耗），每日消耗与订阅账单同样改为整页；为符合公众号图片不超过 2000px 的约束，概览缩放为 1421×2000、订阅账单 1145×2000、每日消耗保持 1440×1799，均为 82 质量 JPEG。
 
 - 2026-11-15 06:14 从私有财务笔记移除 Grok 记录并重新发布：删除订阅表 Grok 行、2026-08-27 的 217.50 元算力充值台账行、两处散文提及与一个 2026-11-02 前关注 SuperGrok 到期的待办；随后执行 `./publish.sh`，生成 06:13 快照（9 个账号）并推送提交 `bbf6925`，GitHub Pages 已构建，线上三页与本地发布产物逐字一致。
-
 - 2026-11-15 06:12 从对外文案中移除 Grok：GitHub 仓库简介改为「Kimi/Codex/MiniMax/Antigravity」，README 中英文版与 `docs/project-design.md` 同步删除 Grok 提及。采集端自 2026-11-03 已无 Grok 取数代码（`sub2api_quota.py`、服务器侧快照脚本、发布流程与私有映射 `sub2api.json` 7 个账号均无 Grok）；保留 `quota_report.py` 的展示层名称过滤与其回归测试，避免历史底账中的停用账号重新出现在公开页。
 
-- 2026-11-15 06:02 重写 README：新增英文版 `README_EN.md` 并与中文版顶部互链（共用 `README_SYNC` 标记），首屏补 Star 引导与 Stars／Python／License／Issues／Last Commit 徽章，正文重排为「是什么 → 不用它做什么 → 线上看板 → 快速开始 → 数据源 → 定时 → 隐私 → 口径 → 结构」；修正过期口径（当前 9 个账号、117 项测试、纯标准库、9:30–23:30 共 15 次），补项目结构树与本地测试说明；新增仓库 `LICENSE`（MIT 官方原文），使 README 声明与仓库实际一致。
-
-- 2026-11-15 05:18 为 README 增加额度概览、每日消耗和订阅账单三张公开页面截图，图片放在 `docs/assets/`。
-- 2026-11-15 05:13 通过已安装的 `~/.local/bin/quota-publish` 再次手动触发采集与发布，生成 05:12 快照（9 个账号），推送提交 `f0fc389`，GitHub Pages 已完成构建。
-- 2026-11-15 04:06 手动执行 `./publish.sh`，采集 9 个来源并生成本地看板、底账与三张公开页面；快照提交 `49f72a2` 已推送，GitHub Pages 构建完成。
-- 2026-11-14 完成项目架构清理、全量脱敏与历史重写：
-  - 移除豆包 DOM 及旧本机 CLI 采集器、旧测试基线、`quota-log.csv.bak-before-free-account-removal` 与 `.tmp` 临时产物。
-  - 修复 5h 短窗口未激活误计、`/serve` 并发竞争、写缓存 `0600` 权限与 CSV 去重性能；消除源码中硬编码私有昵称并由 `finance.json` 统一脱敏三个公开页面。
-  - 订阅页与近期到期 KPI 接入非 AI 服务（`ikuuu`）到期展示（114 项测试与发布脚本校验通过）；重写 Git 历史清理历史敏感字段。
-- 2026-11-03 23:52 未付费的免费 Codex 账号（`Codex · 1***@qq.com`）不再接入监控：本机 `unmapped_accounts` 清空、底账移除该账号 264 行历史，终端、看板、历史与公开页均不再出现。`public-hidden-accounts.json` 保留为历史数据兜底。
-- 2026-11-03 23:23 下线 Grok 来源。采集端删除本机 Grok 日志／TUI／Win 远程采集与 Sub2API `grok` 平台支持，本机私有映射移除 Grok 账号（8 → 7）；展示层统一按名称过滤，历史底账中的 Grok 记录不再出现在概览与每日消耗页。运行时 PATH 移除 `.grok/bin`。
-- 2026-10-28 00:12 修复定时发布的容错预算缺陷。此前 `--max-unhealthy 1` 的额度被配置里永久「未接入 Sub2API」的免费账号整份占满（`retryable=False` 仍被计入异常），任何一次瞬时失败都会让整轮写入取消；10-27 23:30 因 SSH 整体不可达，线上冻结在 22:38 快照逾 1.5 小时。
-  - `_unhealthy_rows` 不再把 `retryable=False` 的既定状态计入异常预算，容错额度回到真实可用的 1。
-  - 新增最近成功快照缓存 `~/.cache/ai-quota-monitor/last-good.json`：整轮读取失败时，把失败来源替换为上次成功值并标注「本次刷新失败，沿用上次快照」，页面以「使用缓存」样式发布，取代整轮放弃。
-  - 仅当某来源既失败又无缓存可用时才仍以退出码 2 阻断写入，保留「不发布垃圾」的原有保护。缓存行在底账记为 `stale`，仍被每日消耗统计排除。
-- 2026-10-25 22:14 完成 Sub2API 额度接入并在本机启用。采用账号实际窗口、来源时间、单账号失败／旧快照重试；保护空窗口、过期短窗、CN 超额值及配置错误后的缓存显示。OpenAI 使用服务器现有凭据 GET 官方用量，避开模型探针和自动重置路径；凭据不复制到本机。生成本地看板并追加一份真实快照，旧 CSV 前缀逐字保留。
-
-
 ## 最近验证
+
+- 2026-12-06 23:19 核对远端 `main` 为 `b7fa474db3fff3759d331cec6f0c1283bef724a6`（23:16 快照），GitHub Pages 最新构建 commit 为 `b7fa474`、状态 `built`；`curl` 抓取 https://insistgang.top/ai-quota-monitor/ 三页与 `docs/index.html`、`docs/history.html`、`docs/subscriptions.html` 的 SHA-256 逐一一致，线上概览快照时间为 2026-12-06 23:16；底账本轮新增 9 行，状态全部为 `ok`、无 `stale` 行，线上无「使用缓存」样式卡片。
+
+- 2026-12-05 19:59 核对远端 `main` 为 `033105148169e676a145518c6c850bc3658237ae`（19:30 定时快照），GitHub Pages 最新构建 commit 为 `0331051`、状态 `built`；`curl` 抓取线上概览与 `docs/index.html` 的 SHA-256 一致，线上快照时间为 2026-12-05 19:30；底账 19:30 快照为 9 行且 `jief1099@gmail.com` 已重新出现。
+- 2026-12-05 13:34 核对远端 `main` 为 `54377667a31504dc61a938d7ee1091959ca3b14a`，GitHub Pages 最新构建 commit 为 `5437766`、状态 `built`；`curl` 抓取 https://insistgang.top/ai-quota-monitor/ 三页与 `docs/index.html`、`docs/history.html`、`docs/subscriptions.html` 的 SHA-256 逐一一致，线上概览快照时间为 2026-12-05 13:33。
 
 - 2026-11-30 00:50 核对远端 `main` 为 `b00012c`，GitHub Pages 构建状态为 `built`，线上概览快照时间为 00:50；本次未逐页核对哈希。
 
 - 2026-11-29 23:25 UI 改版验收：147 项回归测试、`py_compile`、`bash -n` 均通过；本地预览截图确认卡片标题预留两行、同一行百分比与进度条对齐、主 meta 不再重复周用量；`grep` 确认 `docs/index.html` 与 `docs/history.html` 中 `Claude / GPT-OSS` 出现次数均为 0。`git ls-remote` 确认远端 main 为 `d98d452b864122c8996e39cab856c16466644290`；`gh api` 显示该 commit 的 Pages 构建 `built`；`curl` 抓取线上三页与 `docs/` 产物 SHA-256 逐一一致，线上快照时间 2026-11-29 23:24。快照本轮 9 行均新鲜（数据时间 11-29 23:24），无失败来源、无旧快照兜底。
+
 - 2026-11-29 22:06 `--publish` 单轮采集未出现来源失败或「沿用上次快照」提示，12 行数据时间同为 11-29 22:01—22:02，底账新增 12 行。`git ls-remote` 确认远端 `refs/heads/main` 为 `9579618def3d7877aaa2084c61f0b2c8cc552074`；`gh api repos/insistgang/ai-quota-monitor/pages/builds/latest` 返回该 commit、状态 `built`（14:03:55Z building → 14:04:33Z built）；`curl` 抓取 https://insistgang.top/ai-quota-monitor/ 三页与 `docs/` 对应产物 SHA-256 逐一一致，线上概览快照时间为 2026-11-29 22:02。
 
 - 2026-11-22 15:25 只查与 `--publish` 两轮采集均未出现来源失败或「沿用上次快照」提示，9 个来源数据时间同为 11-22 15:25；底账增至 11598 行（本次快照新增 9 行）。`gh api` 确认最新 Pages 构建 commit 为 `05b38b5`、状态 `built`（15:25:44 building → 15:26:19 built）；`curl` 抓取 https://insistgang.top/ai-quota-monitor/ 三页与 `docs/index.html`、`docs/history.html`、`docs/subscriptions.html` 的 SHA-256 逐一一致，线上概览快照时间为 2026-11-22 15:25。提交前工作区仅剩本 ROADMAP 一处待提交改动，已随本次提交一并写入。
@@ -86,19 +79,8 @@
 - 2026-11-15 06:23 三张截图由 Playwright 对线上 https://insistgang.top/ai-quota-monitor/ 三个页面以 1440×900 视口、`--full-page` 整页拍摄，逐张人工查看确认内容完整、邮箱已打码、页面无 Grok 字样；像素尺寸用 JPEG SOF 标记解析复核，最大边均不超过 2000px；`validate_readme_pair.py`：PASS。
 
 - 2026-11-15 06:14 线上 https://insistgang.top/ai-quota-monitor/ 三页实测 Grok 命中均为 0；`docs/index.html`、`docs/history.html`、`docs/subscriptions.html` 与线上响应逐字一致（`cmp`），页面生成时间为 2026-11-15 06:13；订阅页消费台账由 25 笔变为 24 笔，历史消费台账 KPI 同步为 24 笔。发布前已备份财务笔记到 `.tmp/finance-note-grok-removal/`，笔记所在 `~/Documents/knowledge` 为 git 仓库可回滚。
-
 - 2026-11-15 06:12 `validate_readme_pair.py --primary README.md --secondary README_EN.md`：PASS；`python3 -B -m unittest discover -s tests`：117 项通过；`git grep -i grok` 在 README.md、README_EN.md、docs/project-design.md 已无命中，采集端四个文件 grep grok 无命中；仓库简介经 `gh api` 复核已更新。代码内剩余 Grok 字样仅三处：展示层名称过滤、订阅页图标映射与对应回归测试，均有保留理由。
-
 - 2026-11-15 06:02 `validate_readme_pair.py --primary README.md --secondary README_EN.md`：PASS（语言互链、同步标记、代码块一致、链接集合一致、代码内技术 Token 一致、本地相对目标均存在）；`python3 -B -m unittest discover -s tests`：117 项通过；README 中的账号数（9）、底账快照区间（2026-08-19 起 1224 次）与测试数量均取自本地实际数据与运行结果。
-
 - 2026-11-15 05:18 Playwright 以 1280×900 截取三个公开页面并逐张检查可读性与打码；README 的三条相对图片链接均指向有效 JPEG，`git diff --check` 通过。仅更新文档和图片，未改采集代码。
 - 2026-11-15 05:13 已安装触发入口退出码为 0；本地底账最新快照 05:12:10 共 9 行，三张公开页面无完整邮箱或已移除的免费账号；GitHub Pages 构建状态 `built`，线上三个 HTML 均与本地发布产物逐字一致。
 - 2026-11-15 04:06 `python3 -B -m unittest discover -s tests -q`：117 项通过；发布脚本语法检查、三份私有配置 `0600` 与 JSON 结构检查通过。底账最新快照为 04:05:43、共 9 行；GitHub Pages 构建状态 `built`，线上三个 HTML 与本地发布产物逐字一致，完整邮箱及已移除的免费账号均未出现。
-- 2026-10-28 00:12 新增 7 项回归测试通过（异常预算排除既定未接入、真实故障仍计数、缓存替换、无缓存仍阻断、降级发布、成功快照落盘）；全量 127 项中 120 项通过，5 项失败与改动前 120 项基线中的失败名称完全相同，均为原豆包策略与旧测试预期冲突。`git diff --check` 与语法编译通过。
-- 2026-10-28 00:12 端到端实测：把 `ssh_host` 指向不可达主机模拟整体故障，命令以退出码 0 降级发布，8 个来源全部显示上次成功数值并逐一标注「本次刷新失败，沿用上次快照」，既定未接入的免费账号保持原样；`last-good.json` 在健康轮次正确落盘 8 个来源。线上已推送 `08e3001`，冻结快照解除。
-- 2026-10-25 22:14 新增来源、远端读取与集成测试 39 项通过；全量 119 项中 114 项通过，5 项失败与改动前 80 项基线中的失败名称完全相同，均为原豆包策略与测试预期冲突。Python 编译及 `git diff --check` 通过；未改动原发布器及其已有未提交修改。
-- 2026-10-25 22:14 已启用配置的主命令真实读取 8 个新鲜账号，另 1 个本地免费账号明确标为未接入；最终采集约 8.3 秒，追加 9 行底账，历史前缀校验一致。浏览器实测公开预览 8 张卡片、两项未知周额度正确显示、进度条无越界、无横向溢出；本地及三个公开预览均无完整邮箱或凭据模式。
-- 2026-10-25 22:14 既有 launchd 已加载，安装入口只读 smoke 返回 `INSTALL_RUNTIME_PASS`；SSH 在不使用 agent 时仍能无交互连接 RN。原计划上次因 3 个异常来源退出，新采集已通过原写入门槛。未新增计划、未执行手动公开发布。
-
-- 2026-10-24 11:12 GitHub Pages 已构建 `b82ddd2`；三个线上 HTML 与本地发布产物逐字一致。真实采集 9 个来源全部正常，公开概览保留 8 张卡片并隐藏配置指定的账号；Grok 数据时间从 08:04 更新为 11:06。浏览器验证新快照原位更新、旧响应不覆盖新值、HTTP 503 保留现有显示；本次推送连接失败后自动重试成功。
-- 2026-10-24 修复新增 12 项回归测试通过，覆盖过期日志、主动刷新、Codex 重试、缓存历史隔离及发布重试。全量 80 项中 75 项通过，另 5 项为修复前已存在的豆包停用策略与旧测试预期冲突；本轮保留原有账号展示策略，未改写这些测试。公开页隐私扫描及 `git diff --check` 通过。
