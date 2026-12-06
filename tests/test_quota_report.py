@@ -312,6 +312,24 @@ class HtmlEscapingTests(unittest.TestCase):
         self.assertNotIn("已用 0% · 重置 11-30 03:30", card)
         self.assertIn("重置 11-30 03:30", card)
 
+    def test_pro_weekly_only_card_and_terminal_state_no_fiveh_limit(self):
+        row = {
+            "name": "Codex · pro@example.invalid",
+            "status": "ok",
+            "source": "sub2api",
+            "used_pct": 62.0,
+            "used_text": "62%",
+            "reset": "12-10 15:44",
+            "fiveh_exempt": True,
+            "note": "Sub2API · Pro · 数据 12-06 23:16",
+        }
+        card = quota_report._card(row)
+        self.assertIn("Pro 套餐 · 独立周配额池", card)
+        self.assertIn("无 5h 限制", card)
+        self.assertIn("只受 7 天周额度约束", card)
+        self.assertNotIn("5h 限流窗</span>", card)
+        self.assertIn("Pro 套餐无 5h 限流窗", quota_report.render([row]))
+
     def test_card_with_only_short_window_promotes_to_main_display(self):
         rendered = quota_report._card({
             "name": "MiniMax",

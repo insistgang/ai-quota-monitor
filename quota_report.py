@@ -372,6 +372,8 @@ def render(rows: list[dict]) -> str:
         if r.get("fiveh_text"):
             window_label = r.get("fiveh_label", "5h 窗")
             s += f"，{window_label}已用 {r['fiveh_text']}（重置 {r.get('fiveh_reset', '?')}）"
+        elif r.get("fiveh_exempt"):
+            s += "，Pro 套餐无 5h 限流窗"
         if r.get("note"):
             s += f"，{r['note']}"
         lines.append(s)
@@ -472,6 +474,13 @@ def _card(r: dict, alert: dict | None = None) -> str:
             fiveh = f"""<div class="sub-box{f_exh}"><div class="sub-head"><span class="sub">⚡ {fiveh_title}</span><span class="sub-stats">{f_pct_badge}{f_rem_badge}</span></div>
 <div class="bar small"><div class="fill" style="width:{min(100, max(0, fp or 0))}%;background:{fc}"></div></div>
 <div class="meta">{f_meta}</div></div>"""
+        elif r.get("fiveh_exempt"):
+            fiveh = (
+                '<div class="sub-box single-win">'
+                '<div class="sub-head"><span class="sub">♾️ Pro 套餐 · 独立周配额池</span>'
+                '<span class="sub-tag">无 5h 限制</span></div>'
+                '<div class="meta">只受 7 天周额度约束，无 5 小时短时窗口限制</div></div>'
+            )
         elif r.get("source") not in agy_quota.SOURCES:
             fiveh = (
                 '<div class="sub-box single-win">'

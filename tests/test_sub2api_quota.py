@@ -41,6 +41,28 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(row["captured_at"], NOW)
         self.assertFalse(row["stale"])
 
+    def test_pro_weekly_only_window_is_explicitly_fiveh_exempt(self):
+        data = openai_data()
+        data["plan_type"] = "prolite"
+        del data["rate_limit"]["secondary_window"]
+        row = quota.normalize_account(account(), snapshot(data), now=NOW)
+        self.assertTrue(row["fiveh_exempt"])
+        self.assertIsNone(row.get("fiveh_pct"))
+        self.assertIn("Sub2API · Pro ·", row["note"])
+        self.assertNotIn("prolite", row["note"])
+
+    def test_fiveh_exemption_requires_pro_plan_and_no_short_window(self):
+        plus_data = openai_data()
+        del plus_data["rate_limit"]["secondary_window"]
+        plus_row = quota.normalize_account(account(), snapshot(plus_data), now=NOW)
+        self.assertNotIn("fiveh_exempt", plus_row)
+
+        pro_data = openai_data()
+        pro_data["plan_type"] = "pro"
+        pro_row = quota.normalize_account(account(), snapshot(pro_data), now=NOW)
+        self.assertNotIn("fiveh_exempt", pro_row)
+        self.assertEqual(pro_row["fiveh_pct"], 9)
+
     def test_unknown_window_is_not_mislabeled_weekly(self):
         data = openai_data()
         data["rate_limit"]["primary_window"]["limit_window_seconds"] = 3600

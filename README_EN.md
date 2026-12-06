@@ -2,7 +2,7 @@
   <a href="./README.md">简体中文</a> · English
 </p>
 
-<!-- README_SYNC: source=working-tree; updated=2026-11-18 -->
+<!-- README_SYNC: source=working-tree; updated=2026-12-06 -->
 
 <div align="center">
 
@@ -142,7 +142,7 @@ If the finance note itself is missing or unreadable, the public pages still rend
 | Source | How it is read |
 |---|---|
 | Kimi for Coding (two accounts) | Sub2API CN quota endpoints, reading the 5h and weekly windows |
-| Codex (OpenAI accounts) | Official usage endpoint using the current Sub2API credentials inside the server; 5h and 7-day windows are separated by their real duration |
+| Codex (OpenAI accounts) | Official usage endpoint using the current Sub2API credentials inside the server; 5h and 7-day windows are separated by their real duration, and Pro plans with only a weekly window are explicitly marked as having no 5h rate limit |
 | MiniMax | Sub2API CN quota endpoints; only the windows the upstream actually returned for this call |
 | Antigravity (Gemini) | Account files of the local Antigravity Manager, per account, using the weekly and 5-hour windows and reset times it actually reports; falls back to the signed-in CLI |
 | Non-AI services (such as `ikuuu`) | Expiry dates read from the private finance notes, surfaced on the subscriptions page and in urgent reminders |
@@ -216,7 +216,7 @@ ai-quota-monitor/
 │   └── assets/                  # real screenshots used by this README
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd schedule template
-├── tests/                       # 147 regression tests
+├── tests/                       # 150 regression tests
 ├── README.md / README_EN.md     # Chinese and English documentation
 ├── ROADMAP.md                   # progress and verification log
 └── LICENSE
@@ -232,9 +232,9 @@ python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runt
 bash -n publish.sh scripts/*.sh
 ```
 
-The 147 tests cover quota calculations, CLI decoding, manager account-file reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
+The 150 tests cover quota calculations, CLI decoding, manager account-file reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
 
-> Data source documentation last reviewed: 2026-11-29.
+> Data source documentation last reviewed: 2026-12-06.
 
 ## License
 

@@ -19,6 +19,7 @@ COLLECTORS = {
     "openai": {"codex_auth"}, "kimi": {"kimi_mine", "kimi_shared"},
     "minimax": {"minimax"},
 }
+PRO_PLAN_LABELS = {"pro": "Pro", "prolite": "Pro", "promax": "Pro"}
 
 
 class ConfigError(ValueError):
@@ -176,8 +177,12 @@ def normalize_account(account: dict, snapshot: dict, *, now: float | None = None
             row.update(fiveh_pct=percent, fiveh_text=f"{percent:g}%", fiveh_reset=_when(reset))
         notes = ["Sub2API", "数据 " + _when(captured)]
         plan = data.get("plan_type")
-        if plan in {"free", "plus", "pro", "prolite", "team", "business", "enterprise"}:
-            notes.insert(1, plan)
+        if plan in {"free", "plus", "pro", "prolite", "promax", "team", "business", "enterprise"}:
+            notes.insert(1, PRO_PLAN_LABELS.get(plan, plan))
+        # Pro 套餐没有 5h 限流窗；仅在响应确实有周窗且没有短窗时标记，避免把缺数据误判为无限制。
+        if (account["platform"] == "openai" and plan in PRO_PLAN_LABELS
+                and "week" in parsed and "short" not in windows):
+            row["fiveh_exempt"] = True
         if "week" not in parsed:
             notes.append("无周额度" if account["platform"] == "minimax" else "上游未提供周额度")
         if expired_short:
