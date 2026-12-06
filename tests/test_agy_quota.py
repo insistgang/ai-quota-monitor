@@ -264,6 +264,30 @@ class AgManagerQuotaTests(unittest.TestCase):
         self.assertEqual(rows[0]["used_pct"], 50.0)
         self.assertNotIn("fiveh_pct", rows[0])
 
+    def test_missing_quota_groups_keeps_the_account_as_an_explicit_error(self):
+        healthy = self.write_account("a1", "one@example.invalid", [
+            manager_group(weekly=(0.5, WEEK_RESET.isoformat().replace("+00:00", "Z")))])
+        broken = self.write_account("a2", "two@example.invalid", [])
+        broken_path = self.base / "accounts" / "a2.json"
+        payload = json.loads(broken_path.read_text(encoding="utf-8"))
+        del payload["quota"]["quota_groups"]
+        payload["quota"]["models"] = [{
+            "display_name": "Gemini 4 Neon", "percentage": 86,
+            "reset_time": SHORT_RESET.isoformat().replace("+00:00", "Z"),
+        }]
+        broken_path.write_text(json.dumps(payload), encoding="utf-8")
+        self.write_index([healthy, broken])
+
+        rows = agy_quota.collect_manager(manager_dir=self.base, refresh=False)
+
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["status"], "ok")
+        self.assertEqual(rows[1]["name"], f"{agy_quota.GEMINI_LABEL} · two@example.invalid")
+        self.assertEqual(rows[1]["source"], agy_quota.MANAGER_SOURCE)
+        self.assertIn("缺少 quota_groups", rows[1]["status"])
+        self.assertNotIn("used_pct", rows[1])
+        self.assertNotIn("private-token", json.dumps(rows))
+
     def test_missing_or_broken_manager_files_return_no_rows(self):
         self.assertEqual(agy_quota.collect_manager(manager_dir=self.base / "absent", refresh=False), [])
         (self.base / "accounts.json").write_text("{not json", encoding="utf-8")

@@ -2,7 +2,7 @@
   简体中文 · <a href="./README_EN.md">English</a>
 </p>
 
-<!-- README_SYNC: source=working-tree; updated=2026-12-06 -->
+<!-- README_SYNC: source=working-tree; updated=2026-12-07 -->
 
 <div align="center">
 
@@ -144,7 +144,7 @@ python3 quota_report.py --serve    # local server mode: http://127.0.0.1:8788 wi
 | Kimi for Coding（双账号） | Sub2API CN 账号额度接口，读取 5h／周窗口 |
 | Codex（OpenAI 账号） | 在服务器内使用 Sub2API 当前凭据 GET 官方用量；按实际窗口时长区分 5h／7 天，Pro 套餐只有周窗时明确标注无 5h 限流 |
 | MiniMax | Sub2API CN 账号额度接口；只显示上游本次实际返回的 5h／周窗口 |
-| Antigravity（Gemini） | 本机 Antigravity Manager 的账号文件，按账号显示实际返回的周窗、5 小时窗及重置时间；管理器数据缺失时回落到已登录 CLI |
+| Antigravity（Gemini） | 本机 Antigravity Manager 的账号文件，按账号显示实际返回的周窗、5 小时窗及重置时间；管理器数据缺失时回落到已登录 CLI，账号缺少 `quota_groups` 时显式报错并走缓存，不静默漏账号 |
 | 非 AI 服务（如 ikuuu） | 从私有财务记录读取到期日期并纳入订阅页与概览紧急提醒 |
 
 当前快照覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1）及 Antigravity Manager 接管的 3 个 Google 账号的 Gemini 共享池，共 9 张卡。同一账号的 Claude / GPT-OSS 共享池仍会被采集，但由展示层统一隐藏，历史记录也不再出现。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
@@ -216,7 +216,7 @@ ai-quota-monitor/
 │   └── assets/                  # README 用的真实页面截图
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd 计划任务模板
-├── tests/                       # 150 项回归测试
+├── tests/                       # 151 项回归测试
 ├── README.md / README_EN.md     # 中英文说明
 ├── ROADMAP.md                   # 进度与验证记录
 └── LICENSE
@@ -232,9 +232,9 @@ python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runt
 bash -n publish.sh scripts/*.sh
 ```
 
-150 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
+151 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
 
-> 数据源说明最后核对时间：2026-12-06。
+> 数据源说明最后核对时间：2026-12-07。
 
 ## License
 

@@ -284,6 +284,9 @@ def collect_manager(*, manager_dir: Path | None = None, refresh: bool = True) ->
             continue
         groups = quota.get("quota_groups")
         if not isinstance(groups, list):
+            # 扁平 models 没有可靠的周窗信息，不能猜测补齐；产出异常行，让缓存降级与发布健康门槛接管。
+            rows.append({"name": f"{GEMINI_LABEL} · {email}", "source": MANAGER_SOURCE,
+                         "status": "Antigravity Manager 未返回额度分组（缺少 quota_groups）"})
             continue
         data_time = _manager_data_time(quota)
         for group in groups:

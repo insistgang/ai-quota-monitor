@@ -2,7 +2,7 @@
   <a href="./README.md">简体中文</a> · English
 </p>
 
-<!-- README_SYNC: source=working-tree; updated=2026-12-06 -->
+<!-- README_SYNC: source=working-tree; updated=2026-12-07 -->
 
 <div align="center">
 
@@ -144,7 +144,7 @@ If the finance note itself is missing or unreadable, the public pages still rend
 | Kimi for Coding (two accounts) | Sub2API CN quota endpoints, reading the 5h and weekly windows |
 | Codex (OpenAI accounts) | Official usage endpoint using the current Sub2API credentials inside the server; 5h and 7-day windows are separated by their real duration, and Pro plans with only a weekly window are explicitly marked as having no 5h rate limit |
 | MiniMax | Sub2API CN quota endpoints; only the windows the upstream actually returned for this call |
-| Antigravity (Gemini) | Account files of the local Antigravity Manager, per account, using the weekly and 5-hour windows and reset times it actually reports; falls back to the signed-in CLI |
+| Antigravity (Gemini) | Account files of the local Antigravity Manager, per account, using the weekly and 5-hour windows and reset times it actually reports; falls back to the signed-in CLI, while an account missing `quota_groups` becomes an explicit error and uses the cache instead of silently disappearing |
 | Non-AI services (such as `ikuuu`) | Expiry dates read from the private finance notes, surfaced on the subscriptions page and in urgent reminders |
 
 The current snapshot covers six Sub2API accounts (Kimi ×2, Codex ×3, MiniMax ×1) and the Gemini shared pool of the three Google accounts owned by Antigravity Manager — nine cards in total. The Claude / GPT-OSS pool of each account is still collected but hidden by the display layer, so it no longer appears in history either. Older Antigravity history stays separate from the new readings. Doubao is no longer collected for quota, but its membership still shows its expiry on the subscriptions page — it does not appear on the quota board or in daily spend.
@@ -199,7 +199,7 @@ A few things to know:
 ```text
 ai-quota-monitor/
 ├── quota_report.py              # quota aggregation, daily math, HTML rendering
-├── agy_quota.py                 # local Antigravity shared quotas
+├── agy_quota.py                 # local Antigravity quotas (Manager account files + CLI fallback)
 ├── sub2api_quota.py             # private mapping, SSH reads, window validation, per-account retry
 ├── publish_runtime.py           # the single render, commit and push flow
 ├── publish.sh                   # manual publishing entry point
@@ -216,7 +216,7 @@ ai-quota-monitor/
 │   └── assets/                  # real screenshots used by this README
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd schedule template
-├── tests/                       # 150 regression tests
+├── tests/                       # 151 regression tests
 ├── README.md / README_EN.md     # Chinese and English documentation
 ├── ROADMAP.md                   # progress and verification log
 └── LICENSE
@@ -232,9 +232,9 @@ python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runt
 bash -n publish.sh scripts/*.sh
 ```
 
-The 150 tests cover quota calculations, CLI decoding, manager account-file reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
+The 151 tests cover quota calculations, CLI decoding, manager account-file reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
 
-> Data source documentation last reviewed: 2026-12-06.
+> Data source documentation last reviewed: 2026-12-07.
 
 ## License
 
