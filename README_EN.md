@@ -79,11 +79,13 @@ Non-AI renewals are tracked next to AI subscriptions (for example `ikuuu`). Chat
 
 ## Quick start
 
+Start with `--demo`: Python 3.10+ standard library only. It renders synthetic healthy, exhausted short-window and failed-source cards without reading accounts, cache, ledger or finance configuration. Use `--demo /tmp/quota-demo.html` to choose the output. The page is labeled DEMO and never records synthetic data as a real snapshot.
+
 ```bash
 git clone https://github.com/insistgang/ai-quota-monitor.git
 cd ai-quota-monitor
-python3 quota_report.py --html     # build the local card dashboard
-open quota-dashboard.html           # open it in a browser
+python3 quota_report.py --demo     # offline synthetic data, no credentials
+open quota-demo.html                # open it in a browser
 ```
 
 To collect real data you also need the private Sub2API mapping at `~/.cache/ai-quota-monitor/sub2api.json` (mode `0600`). When it is missing, the program fails loudly with exit code 2 instead of publishing an empty snapshot. The configuration structure and the server permissions are described in [Sub2API quota access](docs/sub2api-quota.md) (Chinese).
@@ -216,7 +218,7 @@ ai-quota-monitor/
 │   └── assets/                  # real screenshots used by this README
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd schedule template
-├── tests/                       # 151 regression tests
+├── tests/                       # 153 regression tests
 ├── README.md / README_EN.md     # Chinese and English documentation
 ├── ROADMAP.md                   # progress and verification log
 └── LICENSE
@@ -232,7 +234,7 @@ python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runt
 bash -n publish.sh scripts/*.sh
 ```
 
-The 151 tests cover quota calculations, CLI decoding, manager account-file reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
+The 153 tests cover quota calculations, CLI decoding, manager account-file reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
 
 > Data source documentation last reviewed: 2026-12-07.
 

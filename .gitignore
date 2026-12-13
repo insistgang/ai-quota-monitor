@@ -7,3 +7,5 @@ launchd.stderr.log
 __pycache__/
 .DS_Store
 .tmp/
+
+quota-demo.html

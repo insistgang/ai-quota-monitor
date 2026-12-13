@@ -1460,7 +1460,9 @@ def _overview_filter_script() -> str:
 
 
 def render_html(rows: list[dict], path: Path | None = None, live: bool = False,
-                public: bool = False, page: str = "all") -> str:
+                public: bool = False, page: str = "all", demo: bool = False) -> str:
+    if demo and (public or live or page != "all"):
+        raise ValueError("demo is a standalone local page")
     if page not in {"all", "overview", "history", "subscriptions"}:
         raise ValueError(f"unknown dashboard page: {page}")
     hidden_names = _public_hidden_codex_names() if public else set()
@@ -1510,7 +1512,16 @@ async function poll(){
     else:
         cards = banner = summary_strip = filter_bar = filter_script = live_ui = ""
 
-    if page == "overview":
+    if demo:
+        heading = "🤖 AI 额度监控 · DEMO"
+        title = "DEMO · AI 额度监控"
+        detail = "合成数据 · 无真实账号 · 离线演示"
+        content = (
+            '<p role="note">演示模式：全部数字为合成样例，不代表真实余额。'
+            '可使用下方筛选器体验正常、短窗耗尽及采集失败状态。</p>'
+            f'{summary_strip}{banner}{filter_bar}<div class="grid">{cards}</div>'
+        )
+    elif page == "overview":
         heading = "🤖 AI 额度监控"
         title = "AI 额度监控"
         detail = "卡片按周剩余从小到大"
@@ -1733,7 +1744,7 @@ table.ledger td.amt.zero{{color:#8b949e}}
 </style></head><body>
 {navigation}
 <header class="page-head"><div><h1>{heading}</h1>
-<div class="ts">更新于 {now} · {"公开快照 · 每小时自动更新" if public else "统一口径：本周已用 / 周重置 · 只读采集"} · {detail}</div></div></header>
+<div class="ts">更新于 {now} · {"合成样例 · 离线预览" if demo else "公开快照 · 每小时自动更新" if public else "统一口径：本周已用 / 周重置 · 只读采集"} · {detail}</div></div></header>
 <main id="quotaContent">{content}</main>
 {freshness}
 {filter_script}
@@ -1868,6 +1879,8 @@ def append_log(rows: list[dict]) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--demo", nargs="?", const="quota-demo.html", metavar="PATH",
+                    help="生成离线合成数据演示（默认 quota-demo.html），不读取账号或账单")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--log", action="store_true", help="追加快照到 quota-log.csv")
     ap.add_argument("--html", action="store_true", help="生成 quota-dashboard.html 仪表盘")
@@ -1883,6 +1896,24 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8788)
     ap.add_argument("--public-html", type=str, default="", help="生成脱敏公开版页面到指定路径")
     args = ap.parse_args()
+    if args.demo is not None:
+        if args.serve or args.log or args.html or args.public_html or args.json:
+            ap.error("--demo cannot be combined with collection/output options")
+        rows = [
+            {"name": "Codex · Demo A", "status": "ok", "used_pct": 32,
+             "used_text": "32%", "fiveh_pct": 18, "fiveh_text": "18%",
+             "note": "合成演示数据"},
+            {"name": "Kimi · Demo B", "status": "ok", "used_pct": 81,
+             "used_text": "81%", "fiveh_pct": 100, "fiveh_text": "100%",
+             "note": "合成演示数据 · 短窗耗尽"},
+            {"name": "Gemini · Demo C", "status": "演示：来源暂不可用",
+             "note": "合成异常样例，不伪造 0% 余额"},
+        ]
+        out = Path(args.demo)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        render_html(rows, out, demo=True)
+        print(f"demo: {out.resolve()}")
+        return 0
     if args.serve:
         serve(args.port)
         return 0

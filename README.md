@@ -79,11 +79,13 @@ AI 订阅之外，也纳入非 AI 服务的续费提醒（如 `ikuuu`）。ChatG
 
 ## 快速开始
 
+首次体验使用 `--demo`：只需 Python 3.10+ 标准库，生成包含正常、短窗耗尽和来源失败状态的合成看板，不读取账号、缓存、底账或财务配置。可用 `--demo /tmp/quota-demo.html` 指定输出；页面明确标注 DEMO，演示数据不写入真实快照。
+
 ```bash
 git clone https://github.com/insistgang/ai-quota-monitor.git
 cd ai-quota-monitor
-python3 quota_report.py --html     # build the local card dashboard
-open quota-dashboard.html           # open it in a browser
+python3 quota_report.py --demo     # offline synthetic data, no credentials
+open quota-demo.html                # open it in a browser
 ```
 
 要在真实环境采集，还需要先配置 Sub2API 私有映射（`~/.cache/ai-quota-monitor/sub2api.json`，权限 `0600`）。配置缺失时程序会直接报错并以退出码 2 结束，不会拿空数据凑一份快照。配置结构与服务器权限要求见 [Sub2API 额度接入](docs/sub2api-quota.md)。
@@ -216,7 +218,7 @@ ai-quota-monitor/
 │   └── assets/                  # README 用的真实页面截图
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd 计划任务模板
-├── tests/                       # 151 项回归测试
+├── tests/                       # 153 项回归测试
 ├── README.md / README_EN.md     # 中英文说明
 ├── ROADMAP.md                   # 进度与验证记录
 └── LICENSE
@@ -232,7 +234,7 @@ python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runt
 bash -n publish.sh scripts/*.sh
 ```
 
-151 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
+153 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
 
 > 数据源说明最后核对时间：2026-12-07。
 
