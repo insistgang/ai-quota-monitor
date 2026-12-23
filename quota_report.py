@@ -1757,7 +1757,19 @@ table.ledger td.amt.zero{{color:#8b949e}}
 def render_public_site(rows: list[dict], index_path: Path) -> None:
     """生成 GitHub Pages 的概览、每日消耗和订阅账单三个静态页面。"""
     _public_hidden_codex_names()
-    _load_finance_config()
+    cfg = _load_finance_config()
+    finance_path = _resolve_finance_md(cfg)
+    if finance_path is not None:
+        # 已显式指定订阅笔记路径却读不到或解析为空时，中止发布，避免静默推送空白订阅页。
+        if not finance_path.is_file():
+            raise RuntimeError(
+                f"财务订阅笔记不存在，已取消公开页发布：{finance_path.name}"
+            )
+        fin = _load_finance()
+        if not (fin["subs"] or fin["ledger"] or fin["prepaid"]):
+            raise RuntimeError(
+                f"财务订阅笔记未解析到订阅或台账，已取消公开页发布：{finance_path.name}"
+            )
     index_path.parent.mkdir(parents=True, exist_ok=True)
     pages = {
         "overview": index_path,

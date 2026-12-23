@@ -10,6 +10,8 @@
 
 ## 最近完成
 
+- 2026-12-23 13:38，修复订阅账单页空白：订阅笔记迁移至个人工具 `finance/大模型订阅与消费盘点.md` 后，`~/.cache/ai-quota-monitor/finance.json` 与安装态 launchd plist 的 `QUOTA_FINANCE_MD` 仍指向知识库旧路径，导致订阅数据解析为空并静默发布空 `<main>`。已将 `finance.json` 指向新笔记真源、移除 plist 的 `QUOTA_FINANCE_MD` 覆盖（回归单一配置源并重载任务），并在 `render_public_site` 增加防呆：已配置 `finance_md` 但文件不存在或解析不到订阅/台账时，在写文件前抛错中止发布。新增 2 项回归测试，共 155 项通过。
+
 - 2026-12-13：新增 `--demo [PATH]` 离线首次体验，复用真实卡片与筛选器展示合成的正常、短窗耗尽及失败状态，绕开真实采集、缓存、底账和财务配置。标准库 unittest 153 项通过；本次仅本地验证，未采集或发布。
 
 - 2026-12-07 00:05 修复两项遗留问题：Antigravity Manager 账号缺少 `quota_groups` 时不再静默跳过，而是保留账号并生成明确异常行，由现有最近成功快照缓存与发布健康门槛接管；扁平 `models` 无法可靠还原周窗，不据此猜测额度。中英文 README 目录树的 `CLI` Token 差异通过补全英文 `CLI fallback` 说明消除，README 校验恢复通过。新增 1 项回归测试，测试数 150 → 151。

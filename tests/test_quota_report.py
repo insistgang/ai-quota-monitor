@@ -822,6 +822,42 @@ class PageSplitTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "公开过滤配置"):
                     quota_report.render_html(rows, public=True, page="overview")
 
+    def test_public_site_aborts_when_configured_finance_md_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hidden_cfg = root / "public-hidden-accounts.json"
+            hidden_cfg.write_text(json.dumps({"codex_emails": ["a@example.com"]}), encoding="utf-8")
+            missing_md = root / "missing-finance.md"
+            fin_cfg = root / "finance.json"
+            fin_cfg.write_text(json.dumps({"version": 1, "finance_md": str(missing_md)}), encoding="utf-8")
+            with (mock.patch.object(quota_report, "PUBLIC_HIDDEN_ACCOUNTS_PATH", hidden_cfg),
+                  mock.patch.object(quota_report, "FINANCE_CONFIG_PATH", fin_cfg),
+                  mock.patch.object(quota_report, "FINANCE_MD", None),
+                  mock.patch.dict(quota_report.os.environ, {"QUOTA_FINANCE_MD": ""})):
+                with self.assertRaisesRegex(RuntimeError, "财务订阅笔记不存在"):
+                    quota_report.render_public_site([], root / "index.html")
+            self.assertFalse((root / "index.html").exists())
+            self.assertFalse((root / "history.html").exists())
+            self.assertFalse((root / "subscriptions.html").exists())
+
+    def test_public_site_aborts_when_finance_md_yields_no_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hidden_cfg = root / "public-hidden-accounts.json"
+            hidden_cfg.write_text(json.dumps({"codex_emails": ["a@example.com"]}), encoding="utf-8")
+            md = root / "finance.md"
+            md.write_text("# 空模板\n\n没有订阅章节\n", encoding="utf-8")
+            fin_cfg = root / "finance.json"
+            fin_cfg.write_text(json.dumps({"version": 1, "finance_md": str(md)}), encoding="utf-8")
+            with (mock.patch.object(quota_report, "PUBLIC_HIDDEN_ACCOUNTS_PATH", hidden_cfg),
+                  mock.patch.object(quota_report, "FINANCE_CONFIG_PATH", fin_cfg),
+                  mock.patch.object(quota_report, "FINANCE_MD", None),
+                  mock.patch.dict(quota_report.os.environ, {"QUOTA_FINANCE_MD": ""})):
+                with self.assertRaisesRegex(RuntimeError, "未解析到订阅或台账"):
+                    quota_report.render_public_site([], root / "index.html")
+            self.assertFalse((root / "index.html").exists())
+            self.assertFalse((root / "subscriptions.html").exists())
+
     def test_public_site_splits_overview_history_and_subscriptions(self):
         snapshots = []
         for day, start, end in (
