@@ -102,8 +102,11 @@ def _percent(value, *, allow_overage: bool = False) -> float:
     return round(float(value), 1)
 
 
-def _when(value: float | None) -> str:
-    return dt.datetime.fromtimestamp(value).strftime("%m-%d %H:%M") if value is not None else "?"
+def _when(value: float | None, *, with_year: bool = False) -> str:
+    if value is None:
+        return "?"
+    moment = dt.datetime.fromtimestamp(value)
+    return moment.strftime("%Y-%m-%d %H:%M") if with_year else moment.strftime("%m-%d %H:%M")
 
 
 def _error(account: dict, message: str) -> dict:
@@ -129,8 +132,9 @@ def _windows(platform: str, data: dict) -> tuple[dict, object]:
             raise ValueError
         if data.get("provider", platform) != platform:
             raise ValueError
+        window_kinds = {"5h": "short", "monthly": "month"} if platform == "kimi" else {"5h": "short", "weekly": "week"}
         for window in data.get("tiers") or []:
-            kind = {"5h": "short", "weekly": "week"}.get(window.get("window"))
+            kind = window_kinds.get(window.get("window"))
             if kind:
                 if kind in windows:
                     raise ValueError
@@ -161,21 +165,33 @@ def normalize_account(account: dict, snapshot: dict, *, now: float | None = None
         for kind, (percent, reset) in windows.items():
             percent = _percent(percent, allow_overage=account["platform"] in {"kimi", "minimax"})
             reset = _epoch(reset)
-            if kind == "short" and reset is not None and reset <= now and "week" in windows:
+            if kind == "short" and reset is not None and reset <= now and (
+                    "week" in windows or "month" in windows):
                 expired_short = True
                 continue
             parsed[kind] = (percent, reset)
             stale = stale or (reset is not None and reset <= now)
         row = {"name": account["name"], "status": "ok", "source": "sub2api",
+               "platform": account["platform"],
                "account_id": account["id"], "captured_at": captured, "stale": stale,
-               "used_pct": None, "used_text": "未提供", "reset": "?"}
-        if "week" in parsed:
+               "used_pct": None, "used_text": "未提供", "reset": "?",
+               "window_kind": "week"}
+        if data.get("user_id"):
+            row["user_id"] = data["user_id"]
+        # Kimi 的额度窗口现在是「月总额 + 5 小时窗」，没有周窗了。
+        main_kind = "month" if "month" in parsed else ("week" if "week" in parsed else None)
+        if main_kind == "month":
+            percent, reset = parsed["month"]
+            row.update(used_pct=percent, used_text=f"{percent:g}%",
+                       reset=_when(reset, with_year=True), window_kind="month")
+        elif main_kind == "week":
             percent, reset = parsed["week"]
             row.update(used_pct=percent, used_text=f"{percent:g}%", reset=_when(reset))
         if "short" in parsed:
             percent, reset = parsed["short"]
             row.update(fiveh_pct=percent, fiveh_text=f"{percent:g}%", fiveh_reset=_when(reset))
-        notes = ["Sub2API", "数据 " + _when(captured)]
+        notes = ["Kimi 官方 API" if account["platform"] == "kimi" else "Sub2API",
+                 "数据 " + _when(captured)]
         plan = data.get("plan_type")
         if plan in {"free", "plus", "pro", "prolite", "promax", "team", "business", "enterprise"}:
             notes.insert(1, PRO_PLAN_LABELS.get(plan, plan))
@@ -183,8 +199,9 @@ def normalize_account(account: dict, snapshot: dict, *, now: float | None = None
         if (account["platform"] == "openai" and plan in PRO_PLAN_LABELS
                 and "week" in parsed and "short" not in windows):
             row["fiveh_exempt"] = True
-        if "week" not in parsed:
-            notes.append("无周额度" if account["platform"] == "minimax" else "上游未提供周额度")
+        if main_kind is None:
+            notes.append("上游未提供总额度窗口" if account["platform"] == "minimax"
+                         else "上游未提供主额度窗口")
         if expired_short:
             notes.append("已隐藏过期短时窗口")
         if stale:

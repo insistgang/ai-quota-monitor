@@ -77,21 +77,33 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual(row["status"], "ok")
         self.assertIsNone(row["used_pct"])
         self.assertEqual(row["fiveh_pct"], 39)
-        self.assertIn("周", row["note"])
+        self.assertIn("总额度", row["note"])
 
-    def test_kimi_keeps_zero_and_separates_weekly(self):
+    def test_kimi_uses_monthly_window_and_keeps_fiveh_zero(self):
         data = {"success": True, "credential_valid": True, "fetched_at": NOW, "tiers": [
             {"window": "5h", "used_percent": 0, "reset_at": iso(NOW + 3600)},
-            {"window": "weekly", "used_percent": 100, "reset_at": iso(NOW + 86400)},
+            {"window": "monthly", "used_percent": 63, "reset_at": iso(NOW + 30 * 86400)},
         ]}
         row = quota.normalize_account(account("kimi", 3), snapshot(data, "kimi", 3), now=NOW)
         self.assertEqual(row["fiveh_pct"], 0)
-        self.assertEqual(row["used_pct"], 100)
+        self.assertEqual(row["used_pct"], 63)
+        self.assertEqual(row["window_kind"], "month")
+        # 月额度跨年时重置时间带年份，避免与本年混淆。
+        self.assertRegex(row["reset"], r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+
+    def test_kimi_weekly_window_is_not_reported_anymore(self):
+        data = {"success": True, "credential_valid": True, "fetched_at": NOW, "tiers": [
+            {"window": "5h", "used_percent": 4, "reset_at": iso(NOW + 3600)},
+            {"window": "weekly", "used_percent": 100, "reset_at": iso(NOW + 86400)},
+        ]}
+        row = quota.normalize_account(account("kimi", 3), snapshot(data, "kimi", 3), now=NOW)
+        self.assertIsNone(row["used_pct"])
+        self.assertEqual(row["window_kind"], "week")
 
     def test_cn_overage_is_preserved_while_progress_bars_are_bounded(self):
         data = {"success": True, "credential_valid": True, "fetched_at": NOW, "tiers": [
             {"window": "5h", "used_percent": 120, "reset_at": iso(NOW + 3600)},
-            {"window": "weekly", "used_percent": 105, "reset_at": iso(NOW + 86400)},
+            {"window": "monthly", "used_percent": 105, "reset_at": iso(NOW + 30 * 86400)},
         ]}
         row = quota.normalize_account(account("kimi", 3), snapshot(data, "kimi", 3), now=NOW)
         self.assertEqual(row["status"], "ok")
@@ -215,10 +227,12 @@ class MonitorIntegrationTests(unittest.TestCase):
         expected = remote_rows + local_rows
         with mock.patch.object(quota_report.sub2api_quota, "load_config", return_value=config), \
              mock.patch.object(quota_report.sub2api_quota, "collect", return_value=remote_rows) as remote_collect, \
+             mock.patch.object(quota_report.kimi_quota, "collect", return_value=[]) as kimi_collect, \
              mock.patch.object(quota_report.agy_quota, "collect_manager", return_value=[]) as manager_collect, \
              mock.patch.object(quota_report.agy_quota, "collect", return_value=local_rows) as local_collect:
             self.assertEqual(quota_report.collect(retry_attempts=1, retry_delay=2), expected)
         remote_collect.assert_called_once_with(config, retry_attempts=1, retry_delay=2)
+        kimi_collect.assert_called_once_with()
         manager_collect.assert_called_once_with()
         local_collect.assert_called_once_with(retry_attempts=1, retry_delay=2)
 
@@ -229,6 +243,7 @@ class MonitorIntegrationTests(unittest.TestCase):
                          "status": "ok", "source": "antigravity_manager"}]
         with mock.patch.object(quota_report.sub2api_quota, "load_config", return_value=config), \
              mock.patch.object(quota_report.sub2api_quota, "collect", return_value=remote_rows), \
+             mock.patch.object(quota_report.kimi_quota, "collect", return_value=[]), \
              mock.patch.object(quota_report.agy_quota, "collect_manager", return_value=manager_rows), \
              mock.patch.object(quota_report.agy_quota, "collect") as local_collect:
             rows = quota_report.collect(retry_attempts=1, retry_delay=2)

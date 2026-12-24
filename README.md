@@ -26,16 +26,16 @@
 
 AI 编程账号的额度散在各个客户端和网页里：有的只显示 5 小时窗口，有的只给周额度，有的干脆不告诉你还剩多少。要弄清「该先续哪个、这个月用了多少」，只能一个个切窗口去看。
 
-AI Quota Monitor 把这些数字收成一张表和三个网页：一条命令汇总多个账号的**周额度、5 小时短时窗口和重置时间**，同时产出终端表格、本地卡片式仪表盘和三个公开静态页。
+AI Quota Monitor 把这些数字收成一张表和三个网页：一条命令汇总多个账号的**总额度（Kimi 为月额度，其余为周额度）、5 小时短时窗口和重置时间**，同时产出终端表格、本地卡片式仪表盘和三个公开静态页。
 
-Codex、Kimi、MiniMax 经 SSH 在 Sub2API 服务器内查询。Antigravity 读取本机 Antigravity Manager 的账号文件：覆盖管理器接管的全部 Google 账号，每个账号展示 Gemini 共享池的周窗和 5 小时窗（同一账号的 Claude / GPT-OSS 共享池仍可读到，但自 2026-11-29 起不再上页）。两种采集方式都不发送模型任务、不触发额度重置。
+Codex、MiniMax 经 SSH 在 Sub2API 服务器内查询；Kimi 直接读 Kimi 官方额度接口（本机 Kimi Code Bar / Kimi Code 凭据优先，其余账号用 Sub2API 保存的凭据在服务器侧查询），Kimi 现在只有月额度和 5 小时窗，没有周额度。Antigravity 读取本机 Antigravity Manager 的账号文件：覆盖管理器接管的全部 Google 账号，每个账号展示 Gemini 共享池的周窗和 5 小时窗（同一账号的 Claude / GPT-OSS 共享池仍可读到，但自 2026-11-29 起不再上页）。两种采集方式都不发送模型任务、不触发额度重置。
 
 **📊 线上快照（每天 9:30–23:30 每小时更新）**：https://insistgang.top/ai-quota-monitor/
 
 ## 主要功能
 
 - **统一额度口径**：把各供应商不同定义的 5 小时窗、周窗口归一化成同一套字段（周已用百分比、重置时间、可选短时窗口）
-- **一眼看出该管谁**：卡片按周剩余从少到多排列；周额度见底或 5 小时窗接近耗尽时单独提醒
+- **一眼看出该管谁**：卡片按总额度剩余从少到多排列；额度见底或 5 小时窗接近耗尽时单独提醒
 - **三种输出**：终端表格、机器可读的 `--json`、本地卡片看板 `--html`
 - **每日消耗底账**：`--log` 追加快照到 `quota-log.csv`，跨周重置也能分段算出真实日均
 - **公开三页**：额度概览、每日消耗、订阅账单，脱敏后发布到 GitHub Pages
@@ -61,7 +61,7 @@ Codex、Kimi、MiniMax 经 SSH 在 Sub2API 服务器内查询。Antigravity 读�
 
 ![额度概览旧版截图：监控源统计、刷新提醒、额度卡片与最近两日消耗](docs/assets/dashboard-overview.jpg)
 
-卡片按周剩余从少到多排列，最需要处理的账号靠前。主百分比是供应商实际返回的周已用；5 小时窗单独显示，不混进周额度。周窗口未知时显示 `—`，不用 0% 假装已知。
+卡片按总额度剩余从少到多排列，最需要处理的账号靠前。主百分比是供应商实际返回的额度已用（Kimi 为月额度，其余为周额度）；5 小时窗单独显示，不混进主额度。主窗口未知时显示 `—`，不用 0% 假装已知。
 
 ### 每日消耗
 
@@ -143,13 +143,13 @@ python3 quota_report.py --serve    # local server mode: http://127.0.0.1:8788 wi
 
 | 源 | 取数方式 |
 |---|---|
-| Kimi for Coding（双账号） | Sub2API CN 账号额度接口，读取 5h／周窗口 |
+| Kimi for Coding（双账号） | 直连 Kimi 官方额度接口 `coding/v1/usages`：本机 Kimi Code Bar / Kimi Code 已登录凭据优先，其余账号用 Sub2API 保存的凭据在服务器侧查询；读取月额度与 5h 窗口，官方遗留的 7 天窗口已不再上报 |
 | Codex（OpenAI 账号） | 在服务器内使用 Sub2API 当前凭据 GET 官方用量；按实际窗口时长区分 5h／7 天，Pro 套餐只有周窗时明确标注无 5h 限流 |
 | MiniMax | Sub2API CN 账号额度接口；只显示上游本次实际返回的 5h／周窗口 |
 | Antigravity（Gemini） | 本机 Antigravity Manager 的账号文件，按账号显示实际返回的周窗、5 小时窗及重置时间；管理器数据缺失时回落到已登录 CLI，账号缺少 `quota_groups` 时显式报错并走缓存，不静默漏账号 |
 | 非 AI 服务（如 ikuuu） | 从私有财务记录读取到期日期并纳入订阅页与概览紧急提醒 |
 
-当前快照覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1）及 Antigravity Manager 接管的 3 个 Google 账号的 Gemini 共享池，共 9 张卡。同一账号的 Claude / GPT-OSS 共享池仍会被采集，但由展示层统一隐藏，历史记录也不再出现。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
+当前快照覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1，其中 Kimi 的额度改为直连官方接口）及 Antigravity Manager 接管的 3 个 Google 账号的 Gemini 共享池，共 9 张卡。同一账号的 Claude / GPT-OSS 共享池仍会被采集，但由展示层统一隐藏，历史记录也不再出现。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
 
 ## 定时自动跑（macOS launchd）
 
@@ -202,6 +202,7 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 ai-quota-monitor/
 ├── quota_report.py              # 汇总额度、每日计算、HTML 生成
 ├── agy_quota.py                 # 本机 Antigravity 额度（Manager 账号文件 + CLI 回落）
+├── kimi_quota.py                # 本机 Kimi 官方额度直连（Kimi Code Bar / Kimi Code 凭据）
 ├── sub2api_quota.py             # 私有映射、SSH 读取、窗口校验、账号级重试
 ├── publish_runtime.py           # 唯一的生成、提交、推送流程
 ├── publish.sh                   # 手动发布入口
@@ -218,7 +219,7 @@ ai-quota-monitor/
 │   └── assets/                  # README 用的真实页面截图
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd 计划任务模板
-├── tests/                       # 153 项回归测试
+├── tests/                       # 170 项回归测试
 ├── README.md / README_EN.md     # 中英文说明
 ├── ROADMAP.md                   # 进度与验证记录
 └── LICENSE
@@ -230,13 +231,13 @@ ai-quota-monitor/
 
 ```bash
 python3 -B -m unittest discover -s tests -q
-python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runtime.py scripts/sub2api_quota_snapshot.py
+python3 -m py_compile quota_report.py agy_quota.py kimi_quota.py sub2api_quota.py publish_runtime.py scripts/sub2api_quota_snapshot.py
 bash -n publish.sh scripts/*.sh
 ```
 
-153 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
+170 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Kimi 官方直连、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
 
-> 数据源说明最后核对时间：2026-12-07。
+> 数据源说明最后核对时间：2026-12-24。
 
 ## License
 

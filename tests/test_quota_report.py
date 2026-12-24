@@ -122,6 +122,20 @@ class DailyDeltaTests(unittest.TestCase):
             {"name": "MiniMax", "delta": 5.0, "reset": False, "partial": False},
         ])
 
+    def test_window_kind_change_does_not_count_as_daily_consumption(self):
+        # Kimi 从周窗改成月窗：两种口径不是同一条曲线，不能算出假消耗。
+        rows = self._daily_rows([
+            ["2026-08-19T23:31:00", "Kimi · 本人", "ok", "0", "0%", "08-23 01:18", "", "week"],
+            ["2026-08-20T10:31:00", "Kimi · 本人", "ok", "0", "0%", "08-23 01:18", "", "week"],
+            ["2026-08-20T11:31:00", "Kimi · 本人", "ok", "62", "62%", "2027-01-02 01:18", "", "month"],
+            ["2026-08-20T20:31:00", "Kimi · 本人", "ok", "63", "63%", "2027-01-02 01:18", "", "month"],
+        ])
+
+        by_name = {row["name"]: row for row in rows}
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(by_name["Kimi · 本人"]["delta"], 1.0)
+        self.assertTrue(by_name["Kimi · 本人"]["partial"])
+
     def test_reset_day_counts_usage_before_and_after_windows_roll_over(self):
         rows = self._daily_rows([
             ["2026-08-19T23:31:00", "Codex · Win", "ok", "75", "75%", "08-20 13:38", ""],
@@ -221,33 +235,39 @@ class DailyDeltaTests(unittest.TestCase):
 
 
 class AlertTests(unittest.TestCase):
-    def test_kimi_ignores_five_hour_window_when_weekly_reset_is_far_away(self):
+    def test_kimi_alerts_on_five_hour_window_when_monthly_reset_is_far_away(self):
+        # Kimi 没有周额度了，月额度离重置还早，短窗快刷新才是该提醒的事。
         now = dt.datetime.now()
         rows = [{
             "name": "Kimi · 本人（948/年）",
             "status": "ok",
+            "window_kind": "month",
             "used_pct": 80.0,
-            "reset": (now + dt.timedelta(days=4)).strftime("%m-%d %H:%M"),
-            "fiveh_pct": 0.0,
+            "reset": (now + dt.timedelta(days=20)).strftime("%Y-%m-%d %H:%M"),
+            "fiveh_pct": 20.0,
             "fiveh_reset": (now + dt.timedelta(hours=1)).strftime("%m-%d %H:%M"),
         }]
 
-        self.assertEqual(quota_report._alerts(rows), [])
+        alerts = quota_report._alerts(rows)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0]["kind"], "fiveh")
 
-    def test_kimi_still_alerts_when_weekly_reset_is_within_one_day(self):
+    def test_kimi_alerts_on_monthly_window_when_it_is_about_to_reset(self):
         now = dt.datetime.now()
         rows = [{
             "name": "Kimi · 本人（948/年）",
             "status": "ok",
+            "window_kind": "month",
             "used_pct": 80.0,
-            "reset": (now + dt.timedelta(hours=24)).strftime("%m-%d %H:%M"),
+            "reset": (now + dt.timedelta(days=2)).strftime("%Y-%m-%d %H:%M"),
             "fiveh_pct": 0.0,
             "fiveh_reset": (now + dt.timedelta(hours=1)).strftime("%m-%d %H:%M"),
         }]
 
         alerts = quota_report._alerts(rows)
         self.assertEqual(len(alerts), 1)
-        self.assertEqual(alerts[0]["kind"], "week")
+        self.assertEqual(alerts[0]["kind"], "main")
+        self.assertEqual(alerts[0]["window_label"], "月额度")
 
     def test_non_kimi_sources_keep_five_hour_alerts(self):
         now = dt.datetime.now()
@@ -1067,6 +1087,7 @@ class CollectSourceTests(unittest.TestCase):
         ]
         with mock.patch.object(quota_report.sub2api_quota, "load_config", return_value=cfg), \
              mock.patch.object(quota_report.sub2api_quota, "collect", return_value=rows), \
+             mock.patch.object(quota_report.kimi_quota, "collect", return_value=[]), \
              mock.patch.object(quota_report.agy_quota, "collect_manager", return_value=[]), \
              mock.patch.object(quota_report.agy_quota, "collect", return_value=[]):
             names = [r["name"] for r in quota_report.collect()]
@@ -1114,8 +1135,8 @@ class AuditBugFixTests(unittest.TestCase):
         near_full_card = quota_report._card({**rows[1], "fiveh_pct": 98.0, "fiveh_text": "98%"})
         self.assertNotIn("已用完", near_full_card)
         strip = quota_report._summary_strip_html(rows, alerts)
-        # 平均周剩余仅统计真实有周额度的账号（Codex 剩 80%），不被 MiniMax 5h 剩余稀释
-        self.assertIn('<span class="kpi-label">平均周剩余</span><span class="kpi-val">80%</span>', strip)
+        # 平均剩余仅统计真实有主额度的账号（Codex 剩 80%），不被 MiniMax 5h 剩余稀释
+        self.assertIn('<span class="kpi-label">平均剩余</span><span class="kpi-val">80%</span>', strip)
 
     def test_last_good_cache_uses_0600_and_preserves_a_failed_cli_source(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1387,6 +1408,69 @@ class GoogleAnnualSubscriptionTests(unittest.TestCase):
         self.assertEqual(1, len(finance["ledger"]))
         self.assertNotIn("每月", finance["subs"][0]["renewal"])
         self.assertNotIn("下次扣费", html)
+
+
+class MonthlyWindowTests(unittest.TestCase):
+    """Kimi 改成月额度后的展示与合并口径。"""
+
+    def month_row(self, **overrides):
+        row = {
+            "name": "Kimi · 本人（948/年）",
+            "status": "ok",
+            "source": "kimi_bar",
+            "platform": "kimi",
+            "user_id": "cnk6v7ucp7f6hkudhhb0",
+            "window_kind": "month",
+            "used_pct": 62.6,
+            "used_text": "62.6%",
+            "reset": "2027-01-02 01:18",
+            "fiveh_pct": 13.7,
+            "fiveh_text": "13.7%",
+            "fiveh_reset": "12-25 02:18",
+            "note": "Kimi 官方 API · 本机 Kimi Code Bar 凭据 · 数据 12-24 22:04",
+        }
+        row.update(overrides)
+        return row
+
+    def test_terminal_shows_monthly_wording(self):
+        text = quota_report.render([self.month_row()])
+        self.assertIn("本月已用 62.6%", text)
+        self.assertIn("月重置 2027-01-02 01:18", text)
+        self.assertNotIn("本周已用", text)
+
+    def test_card_shows_monthly_window(self):
+        card = quota_report._card(self.month_row())
+        self.assertIn("本月额度（月窗口）", card)
+        self.assertNotIn("本周额度（周窗口）", card)
+        self.assertIn("重置 2027-01-02 01:18", card)
+
+    def test_reset_with_year_is_parsed(self):
+        parsed = quota_report._parse_reset("2027-01-02 01:18")
+        self.assertEqual((parsed.year, parsed.month, parsed.day, parsed.hour), (2027, 1, 2, 1))
+
+    def test_monthly_reset_marker_is_recognized(self):
+        previous = ("2026-12-24T22:00:00", 90.0, "2026-12-27 01:18")
+        current = ("2027-01-02T01:20:00", 3.0, "2027-01-02 01:18")
+        self.assertTrue(quota_report._is_window_reset(previous, current))
+
+    def test_local_row_wins_for_the_same_account(self):
+        remote = {"name": "Kimi · 本人（948/年）", "status": "ok", "source": "sub2api",
+                  "platform": "kimi", "user_id": "cnk6v7ucp7f6hkudhhb0",
+                  "used_pct": 60.0, "used_text": "60%", "reset": "2027-01-02 01:18",
+                  "fiveh_pct": 10.0, "fiveh_text": "10%", "fiveh_reset": "12-25 02:18",
+                  "window_kind": "month"}
+        merged = quota_report._merge_kimi_local([remote], [self.month_row()])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["used_pct"], 62.6)
+        self.assertEqual(merged[0]["source"], "kimi_bar")
+
+    def test_local_only_account_becomes_its_own_row(self):
+        remote = {"name": "Kimi · Andy（199/月）", "status": "ok", "source": "sub2api",
+                  "platform": "kimi", "used_pct": 15.7, "used_text": "15.7%",
+                  "reset": "2027-01-17 15:17", "window_kind": "month"}
+        merged = quota_report._merge_kimi_local([remote], [self.month_row()])
+        self.assertEqual([row["name"] for row in merged],
+                         ["Kimi · Andy（199/月）", "Kimi · 本人（948/年）"])
 
 
 if __name__ == "__main__":

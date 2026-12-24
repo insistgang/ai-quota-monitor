@@ -29,6 +29,9 @@ SQL_TIMEOUT_SECONDS = 10
 HTTP_TIMEOUT_SECONDS = 30
 SUB2API_BASE_URL = "http://127.0.0.1:8080"
 OPENAI_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+# Kimi 额度直接向官方接口读取：Sub2API 只保管账号凭据，不再做额度口径转换。
+KIMI_USAGES_HOST = "https://api.kimi.com"
+KIMI_USAGES_PATH = "/coding/v1/usages"
 
 _JWT_SECRET_SQL = (
     "SELECT json_build_object('value', value) "
@@ -134,9 +137,29 @@ def route_for(account_id, platform):
     # notify auto-reset. The helper itself performs no such writes or refreshes.
     if platform == "openai":
         return OPENAI_USAGE_URL
-    if platform in ("kimi", "minimax"):
+    if platform == "kimi":
+        # Kimi 走官方额度接口，路径在拿到账号凭据后拼装。
+        return KIMI_USAGES_HOST + KIMI_USAGES_PATH
+    if platform == "minimax":
         return f"{SUB2API_BASE_URL}/api/v1/admin/cn-providers/accounts/{account_id}/quota"
     raise ValueError("invalid_input")
+
+
+def _kimi_credential(account_id, sql_runner):
+    """Load the Kimi account credential; the host is fixed to the official API."""
+    query = (
+        "SELECT json_build_object('api_key', credentials->>'api_key') "
+        f"FROM accounts WHERE id={account_id} AND platform='kimi' "
+        "AND deleted_at IS NULL LIMIT 1;"
+    )
+    rows = sql_runner(query)
+    if not rows or not isinstance(rows[0], dict):
+        raise ValueError("missing_credential")
+    credential = rows[0]
+    api_key = credential.get("api_key")
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise ValueError("missing_credential")
+    return api_key
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -266,12 +289,51 @@ def filter_payload(platform, payload, captured_at):
                 if item:
                     tiers.append(item)
             result["tiers"] = tiers
+        if platform == "kimi" and isinstance(payload.get("user_id"), str):
+            # 业务账号 id（非凭据），用于把同账号的本机直连数据对上号。
+            result["user_id"] = payload["user_id"]
         for key in ("fetched_at", "status_code"):
             if type(payload.get(key)) is int:
                 result[key] = payload[key]
         return result
 
     return {}
+
+
+def _kimi_payload(payload, captured_at):
+    """Project the official Kimi usage payload onto the collector's window contract."""
+    if not isinstance(payload, dict):
+        return None
+    usages = payload.get("usages")
+    if not isinstance(usages, dict):
+        return None
+    month = usages.get("limit_month_total")
+    fiveh = usages.get("limit_5h")
+    if not isinstance(month, dict) or not isinstance(fiveh, dict):
+        return None
+
+    def tier(entry, window):
+        ratio = entry.get("used_ratio")
+        reset_at = entry.get("reset_time")
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)):
+            return None
+        if not math.isfinite(float(ratio)) or not 0 <= float(ratio) <= 1:
+            return None
+        if not isinstance(reset_at, str) or not reset_at:
+            return None
+        return {"window": window, "used_percent": round(float(ratio) * 100, 1),
+                "reset_at": reset_at}
+
+    month_tier = tier(month, "monthly")
+    fiveh_tier = tier(fiveh, "5h")
+    if month_tier is None or fiveh_tier is None:
+        return None
+    result = {"provider": "kimi", "success": True, "credential_valid": True,
+              "tiers": [fiveh_tier, month_tier], "fetched_at": int(captured_at)}
+    wallet = payload.get("booster_wallet")
+    if isinstance(wallet, dict) and isinstance(wallet.get("userId"), str):
+        result["user_id"] = wallet["userId"]
+    return result
 
 
 def _lookup_accounts(accounts, sql_runner):
@@ -334,6 +396,23 @@ def _request_headers(account, admin_token, sql_runner):
 
 def _fetch_account(account, admin_token, sql_runner, http_reader, captured_at):
     try:
+        if account["platform"] == "kimi":
+            api_key = _kimi_credential(account["id"], sql_runner)
+            status, body = http_reader(
+                route_for(account["id"], "kimi"),
+                {"Authorization": "Bearer " + api_key, "Accept": "application/json"},
+            )
+            if type(status) is not int:
+                raise RequestFailure("request_failed")
+            payload = _kimi_payload(body, captured_at)
+            if payload is None:
+                return _error_result(account, "no_quota_windows", status)
+            return {
+                "id": account["id"],
+                "platform": account["platform"],
+                "http_status": status,
+                "data": filter_payload("kimi", payload, captured_at),
+            }
         headers = _request_headers(account, admin_token, sql_runner)
         status, body = http_reader(route_for(account["id"], account["platform"]), headers)
         if type(status) is not int:
@@ -395,7 +474,8 @@ def collect(argument, *, sql_runner=sql, http_reader=read_json, now=time.time):
         else:
             valid_accounts.append(account)
 
-    admin_accounts = [account for account in valid_accounts if account["platform"] != "openai"]
+    admin_accounts = [account for account in valid_accounts
+                      if account["platform"] not in ("openai", "kimi")]
     admin_token = None
     if admin_accounts:
         try:

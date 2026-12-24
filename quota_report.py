@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """quota_report.py — AI 额度监控表（查询用量，不发送模型任务或主动重置额度）
 
-Codex、Kimi、MiniMax 通过 Sub2API 读取，Antigravity 共享额度优先读取本机 Antigravity Manager
+Codex、MiniMax 通过 Sub2API 读取；Kimi 直连 Kimi 官方额度接口（服务器侧用 Sub2API 保存的凭据，
+本机 Kimi Code Bar / Kimi Code 凭据优先）；Antigravity 共享额度优先读取本机 Antigravity Manager
 的账号文件（覆盖管理器接管的全部 Google 账号），管理器数据缺失时回落到已登录的 agy CLI。
 
 用法：
@@ -26,6 +27,7 @@ import threading
 from pathlib import Path
 
 import agy_quota
+import kimi_quota
 import sub2api_quota
 
 HOME = Path.home()
@@ -171,11 +173,43 @@ def _visible_quota_rows(rows: list[dict]) -> list[dict]:
     return [row for row in rows if not _quota_hidden(row.get("name"))]
 
 
+def _merge_kimi_local(rows: list[dict], local_rows: list[dict]) -> list[dict]:
+    """把本机 Kimi Code Bar 的直连数据并到服务器侧账号上。
+
+    同一个业务账号（user_id）在两边都有时以本机凭据为准；本机独有的账号直接新增一张卡。
+    """
+    if not local_rows:
+        return rows
+    by_user = {row["user_id"]: row for row in local_rows if row.get("user_id")}
+    merged: list[dict] = []
+    used: set[str] = set()
+    for row in rows:
+        user_id = row.get("user_id")
+        local = by_user.get(user_id) if (user_id and row.get("platform") == "kimi") else None
+        if local is None:
+            merged.append(row)
+            continue
+        used.add(user_id)
+        for key in ("used_pct", "used_text", "reset", "fiveh_pct", "fiveh_text",
+                    "fiveh_reset", "window_kind", "captured_at", "note"):
+            if key in local:
+                row[key] = local[key]
+        row["source"] = local.get("source", row.get("source"))
+        merged.append(row)
+    for local in local_rows:
+        if local.get("user_id") and local["user_id"] in used:
+            continue
+        merged.append(local)
+    return merged
+
+
 def collect(*, retry_attempts: int = 0, retry_delay: float = 0) -> list[dict]:
     config = sub2api_quota.load_config()
     if config is None:
         raise sub2api_quota.ConfigError("尚未配置 Sub2API 额度数据源")
     rows = sub2api_quota.collect(config, retry_attempts=retry_attempts, retry_delay=retry_delay)
+    # 本机 Kimi Code Bar / Kimi Code CLI 已登录的账号：直接读官方额度接口。
+    rows = _merge_kimi_local(rows, kimi_quota.collect())
     agy_rows = agy_quota.collect_manager()
     if not agy_rows:
         # 管理器没有可用账号数据时，才回落到当前登录账号的 CLI 额度。
@@ -190,6 +224,8 @@ _MONTHS = {n: i for i, n in enumerate(
     "January February March April May June July August September "
     "October November December".split(), 1)}
 _WEEKLY_SOON_H = 36
+# 月额度要到点才作废，提前 3 天提醒即可；周额度仍按 36 小时判断。
+_MONTH_SOON_H = 72
 _FIVEH_SOON_H = 3
 
 
@@ -204,6 +240,23 @@ def _remain_pct(r: dict, key: str | None = None) -> float | None:
     if fp is not None:
         return max(0.0, min(100.0, 100.0 - float(fp)))
     return None
+
+
+def _window_kind(r: dict) -> str:
+    """主窗口类型：week 周额度 / month 月额度。Kimi 现在是月额度。"""
+    return "month" if r.get("window_kind") == "month" else "week"
+
+
+def _window_label(r: dict) -> str:
+    return "月额度" if _window_kind(r) == "month" else "周额度"
+
+
+def _window_period(r: dict) -> str:
+    return "本月" if _window_kind(r) == "month" else "本周"
+
+
+def _window_reset_word(r: dict) -> str:
+    return "月重置" if _window_kind(r) == "month" else "周重置"
 
 
 def _resolve_reset_dt(now: dt.datetime, month: int, day: int, hh: int, mm: int) -> dt.datetime | None:
@@ -224,6 +277,14 @@ def _parse_reset(s: str | None) -> dt.datetime | None:
         return None
     raw = str(s).strip()
     now = dt.datetime.now()
+    # 月额度跨年时带年份，避免与本年的同月同日混淆。
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})", raw)
+    if m:
+        year, month, day, hh, mm = (int(x) for x in m.groups())
+        try:
+            return dt.datetime(year, month, day, hh, mm)
+        except ValueError:
+            return None
     m = re.search(r"(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})", raw)
     if m:
         month, day, hh, mm = (int(x) for x in m.groups())
@@ -254,7 +315,7 @@ def _fmt_until(when: dt.datetime, now: dt.datetime | None = None) -> str:
 
 
 def _sort_rows(rows: list[dict]) -> list[dict]:
-    """周剩余从小到大；查失败的放最后。"""
+    """主额度剩余从小到大；查失败的放最后。"""
     def key(r: dict):
         ok = r.get("status") == "ok"
         rem = _remain_pct(r)
@@ -263,7 +324,7 @@ def _sort_rows(rows: list[dict]) -> list[dict]:
 
 
 def _alerts(rows: list[dict]) -> list[dict]:
-    """还剩额度、且窗口快刷新 → 提醒抓紧用。周窗优先于 5h 窗。"""
+    """还剩额度、且窗口快刷新 → 提醒抓紧用。主额度窗优先于 5h 窗。"""
     now = dt.datetime.now()
     out: list[dict] = []
     for r in rows:
@@ -271,27 +332,27 @@ def _alerts(rows: list[dict]) -> list[dict]:
             continue
         if _quota_hidden(r.get("name")):
             continue
-        weekly_rem = _remain_pct(r, "used_pct")
-        wr = _parse_reset(r.get("reset"))
-        hit_week = False
-        if weekly_rem is not None and weekly_rem > 3 and wr is not None:
-            hours = (wr - now).total_seconds() / 3600
-            if 0 <= hours <= _WEEKLY_SOON_H:
+        kind = _window_kind(r)
+        main_rem = _remain_pct(r, "used_pct")
+        mr = _parse_reset(r.get("reset"))
+        hit_main = False
+        if main_rem is not None and main_rem > 3 and mr is not None:
+            hours = (mr - now).total_seconds() / 3600
+            soon_h = _MONTH_SOON_H if kind == "month" else _WEEKLY_SOON_H
+            if 0 <= hours <= soon_h:
                 out.append({
                     "name": r["name"],
-                    "kind": "week",
-                    "remain": weekly_rem,
-                    "when": wr,
-                    "until": _fmt_until(wr, now),
+                    "kind": "main",
+                    "window_label": _window_label(r),
+                    "remain": main_rem,
+                    "when": mr,
+                    "until": _fmt_until(mr, now),
                 })
-                hit_week = True
-        if hit_week:
+                hit_main = True
+        if hit_main:
             continue
-        # 周额度已用完时，5h 窗剩余同样无法使用，不再提示抓紧用。
-        if weekly_rem is not None and weekly_rem <= 3:
-            continue
-        # Kimi 的 5h 窗只限制短时吞吐，不代表周额度即将过期；提醒只看周重置。
-        if "kimi" in (r.get("name") or "").lower():
+        # 主额度已用完时，5h 窗剩余同样无法使用，不再提示抓紧用。
+        if main_rem is not None and main_rem <= 3:
             continue
         f_rem = _remain_pct(r, "fiveh_pct")
         fr = _parse_reset(r.get("fiveh_reset"))
@@ -315,7 +376,7 @@ def _alerts_text(alerts: list[dict]) -> list[str]:
         return []
     lines = ["# 快刷新 · 剩余额度抓紧用", ""]
     for a in alerts:
-        window = "周额度" if a["kind"] == "week" else a.get("window_label", "5h 窗")
+        window = a.get("window_label", "5h 窗")
         lines.append(
             f"- **{a['name']}**：{window} {a['until']}刷新，还剩 {a['remain']:.0f}%"
         )
@@ -334,7 +395,7 @@ def _alerts_html(alerts: list[dict]) -> str:
     items = "".join(
         f"<li><span class='alert-name'><b>{_html_text(a['name'])}</b></span>"
         f"<span class='alert-detail'>"
-        f"<span class='alert-win'>{_html_text('周额度' if a['kind']=='week' else a.get('window_label', '5h 窗'))}</span>"
+        f"<span class='alert-win'>{_html_text(a.get('window_label', '5h 窗'))}</span>"
         f"<span class='alert-time'>{_html_text(a['until'])}刷新</span>"
         f"<strong class='alert-rem'>还剩 {a['remain']:.0f}%</strong></span></li>"
         for a in alerts
@@ -347,7 +408,7 @@ def _alerts_html(alerts: list[dict]) -> str:
 def render(rows: list[dict]) -> str:
     rows = _sort_rows(_visible_quota_rows(rows))
     alerts = _alerts(rows)
-    lines = [f"# AI 额度快照 {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} · 按周剩余从小到大", ""]
+    lines = [f"# AI 额度快照 {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} · 按剩余从小到大", ""]
     for r in rows:
         if r.get("status") != "ok":
             lines.append(f"- **{r['name']}**：{r['status']}")
@@ -364,11 +425,11 @@ def render(rows: list[dict]) -> str:
         rem_s = ""
         if rem is not None and f"剩 {rem:g}%" not in str(r.get("used_text") or ""):
             rem_s = f"，剩 {rem:g}%"
-        s = f"- **{r['name']}**：本周已用 {r['used_text']}"
+        s = f"- **{r['name']}**：{_window_period(r)}已用 {r['used_text']}"
         if r.get("used_pct") is not None and "%" not in str(r["used_text"]):
             s += f"（{r['used_pct']}%）"
         s += rem_s
-        s += f"，周重置 {r.get('reset', '?')}"
+        s += f"，{_window_reset_word(r)} {r.get('reset', '?')}"
         if r.get("fiveh_text"):
             window_label = r.get("fiveh_label", "5h 窗")
             s += f"，{window_label}已用 {r['fiveh_text']}（重置 {r.get('fiveh_reset', '?')}）"
@@ -422,7 +483,7 @@ def _card(r: dict, alert: dict | None = None) -> str:
         return f"""<div class="card" data-provider="{pkey}" data-state="attn"><div class="top"><div class="title-wrap"><span class="pbadge">{picon} {pbadge}</span><span class="name">{name}</span></div>
 <span class="pill bad">异常</span></div><div class="msg">{_html_text(r['status'])}</div></div>"""
     rem = _remain_pct(r)
-    # 没有周额度、只有短时/5h 窗口的模型（如 MiniMax）：主卡片直接展示短时窗口，避免显示空的"本周已用 未提供"
+    # 没有总额度、只有短时/5h 窗口的模型（如 MiniMax）：主卡片直接展示短时窗口，避免显示空的"已用 未提供"
     if r.get("used_pct") is None and r.get("fiveh_text"):
         pct = r.get("fiveh_pct")
         pct_txt = _html_text(r["fiveh_text"])
@@ -437,20 +498,20 @@ def _card(r: dict, alert: dict | None = None) -> str:
                 '<div class="sub-box single-win">'
                 '<div class="sub-head"><span class="sub">♾️ 周期配额模式</span>'
                 '<span class="sub-tag">滚动短窗</span></div>'
-                '<div class="meta">按 5 小时滚动窗口独立计量，不设额外周总额度上限</div></div>'
+                '<div class="meta">按 5 小时滚动窗口独立计量，不设额外总额度上限</div></div>'
             )
     else:
         pct = r.get("used_pct")
         pct_txt = f"{pct:g}%" if pct is not None else "—"
         rem_txt = f"剩 {rem:g}%" if rem is not None else ""
         c = _color(pct)
-        win_tag_label = "📅 本周额度（周窗口）"
+        win_tag_label = "📅 本月额度（月窗口）" if _window_kind(r) == "month" else "📅 本周额度（周窗口）"
         reset_txt = _html_text(r.get("reset", "?"))
-        # 大号百分比已展示周用量，meta 行不再重复，只留重置时间；无周额度时才退回用量文案。
+        # 大号百分比已展示用量，meta 行不再重复，只留重置时间；无主额度时才退回用量文案。
         meta_line = (
             f"重置 {reset_txt}"
             if pct is not None
-            else f"本周已用 {_html_text(r.get('used_text', '?'))} · 重置 {reset_txt}"
+            else f"{_window_period(r)}已用 {_html_text(r.get('used_text', '?'))} · 重置 {reset_txt}"
         )
         fiveh = ""
         if r.get("fiveh_text"):
@@ -482,12 +543,20 @@ def _card(r: dict, alert: dict | None = None) -> str:
                 '<div class="meta">只受 7 天周额度约束，无 5 小时短时窗口限制</div></div>'
             )
         elif r.get("source") not in agy_quota.SOURCES:
-            fiveh = (
-                '<div class="sub-box single-win">'
-                '<div class="sub-head"><span class="sub">♾️ 独立周配额池</span>'
-                '<span class="sub-tag">仅周窗口</span></div>'
-                '<div class="meta">直接按 7 天周额度扣减，无 5 小时短时窗口限制</div></div>'
-            )
+            if _window_kind(r) == "month":
+                fiveh = (
+                    '<div class="sub-box single-win">'
+                    '<div class="sub-head"><span class="sub">♾️ 独立月配额池</span>'
+                    '<span class="sub-tag">仅月窗口</span></div>'
+                    '<div class="meta">直接按月度额度扣减，无 5 小时短时窗口限制</div></div>'
+                )
+            else:
+                fiveh = (
+                    '<div class="sub-box single-win">'
+                    '<div class="sub-head"><span class="sub">♾️ 独立周配额池</span>'
+                    '<span class="sub-tag">仅周窗口</span></div>'
+                    '<div class="meta">直接按 7 天周额度扣减，无 5 小时短时窗口限制</div></div>'
+                )
     note = f"<div class='meta dim'>{_html_text(r['note'])}</div>" if r.get("note") else ""
     urgent = " urgent" if alert else ""
     weekly_rem = _remain_pct(r, "used_pct")
@@ -558,11 +627,11 @@ def _summary_strip_html(rows: list[dict], alerts: list[dict]) -> str:
     avg_rem = f"{sum(rem_vals) / len(rem_vals):.0f}%" if rem_vals else "—"
     return (
         '<div class="summary-strip" aria-label="额度概览统计">'
-        f'<div class="kpi"><span class="kpi-label">监控源总数</span><span class="kpi-val">{total}</span><span class="kpi-sub">含 {dual_count} 个 5h+周双窗来源</span></div>'
-        f'<div class="kpi ok"><span class="kpi-label">正常可用</span><span class="kpi-val">{healthy}</span><span class="kpi-sub">周窗与 5h 窗均充裕</span></div>'
+        f'<div class="kpi"><span class="kpi-label">监控源总数</span><span class="kpi-val">{total}</span><span class="kpi-sub">含 {dual_count} 个 5h+主额度双窗来源</span></div>'
+        f'<div class="kpi ok"><span class="kpi-label">正常可用</span><span class="kpi-val">{healthy}</span><span class="kpi-sub">主额度与 5h 窗均充裕</span></div>'
         f'<div class="kpi warn"><span class="kpi-label">快刷新 / 关注</span><span class="kpi-val">{warn_count}</span><span class="kpi-sub">临近重置或余量偏低</span></div>'
-        f'<div class="kpi bad"><span class="kpi-label">限流 / 已耗尽</span><span class="kpi-val">{exhausted}</span><span class="kpi-sub">周额度用尽或 5h 满载</span></div>'
-        f'<div class="kpi accent"><span class="kpi-label">平均周剩余</span><span class="kpi-val">{avg_rem}</span><span class="kpi-sub">按周剩余从低到高排序</span></div>'
+        f'<div class="kpi bad"><span class="kpi-label">限流 / 已耗尽</span><span class="kpi-val">{exhausted}</span><span class="kpi-sub">主额度用尽或 5h 满载</span></div>'
+        f'<div class="kpi accent"><span class="kpi-label">平均剩余</span><span class="kpi-val">{avg_rem}</span><span class="kpi-sub">按剩余从低到高排序</span></div>'
         '</div>'
     )
 
@@ -1105,19 +1174,23 @@ def _public_name(
 
 
 def _reset_marker_minutes(raw: str | None) -> int | None:
-    """把周重置标记归一化为闰年内分钟数，不依赖日志采集年份。"""
+    """把周期重置标记归一化为闰年内分钟数，不依赖日志采集年份。"""
     if not raw:
         return None
     s = str(raw).strip()
-    m = re.search(r"(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})", s)
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})", s)
     if m:
-        month, day, hh, mm = (int(x) for x in m.groups())
+        month, day, hh, mm = (int(x) for x in m.groups()[1:])
     else:
-        m = re.search(r"([A-Za-z]+)\s+(\d{1,2}),\s+(\d{1,2}):(\d{2})", s)
-        if not m or m.group(1) not in _MONTHS:
-            return None
-        month = _MONTHS[m.group(1)]
-        day, hh, mm = (int(x) for x in m.groups()[1:])
+        m = re.search(r"(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})", s)
+        if m:
+            month, day, hh, mm = (int(x) for x in m.groups())
+        else:
+            m = re.search(r"([A-Za-z]+)\s+(\d{1,2}),\s+(\d{1,2}):(\d{2})", s)
+            if not m or m.group(1) not in _MONTHS:
+                return None
+            month = _MONTHS[m.group(1)]
+            day, hh, mm = (int(x) for x in m.groups()[1:])
     try:
         marker = dt.datetime(2000, month, day, hh, mm)
     except ValueError:
@@ -1125,8 +1198,8 @@ def _reset_marker_minutes(raw: str | None) -> int | None:
     return int((marker - dt.datetime(2000, 1, 1)).total_seconds() // 60)
 
 
-def _is_weekly_reset(previous: tuple[str, float, str], current: tuple[str, float, str]) -> bool:
-    """判断相邻快照间是否跨过周窗；优先使用重置时间，缺失时才看明显回落。"""
+def _is_window_reset(previous: tuple[str, float, str], current: tuple[str, float, str]) -> bool:
+    """判断相邻快照间是否跨过主额度窗口；优先使用重置时间，缺失时才看明显回落。"""
     _, previous_pct, previous_reset = previous
     _, current_pct, current_reset = current
     previous_marker = _reset_marker_minutes(previous_reset)
@@ -1134,14 +1207,17 @@ def _is_weekly_reset(previous: tuple[str, float, str], current: tuple[str, float
     if previous_marker is not None and current_marker is not None:
         minutes_per_leap_year = 366 * 24 * 60
         advance = (current_marker - previous_marker) % minutes_per_leap_year
-        return 5 * 24 * 60 <= advance <= 9 * 24 * 60
+        # 周额度约 7 天、月额度约 28~31 天，都算一次周期重置。
+        if 5 * 24 * 60 <= advance <= 9 * 24 * 60:
+            return True
+        return 26 * 24 * 60 <= advance <= 32 * 24 * 60
     return previous_pct - current_pct >= 20.0
 
 
 def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, list[dict]]]:
-    """从 LOG_CSV 计算每源每日消耗（周计数口径）。
+    """从 LOG_CSV 计算每源每日消耗（主额度计数口径）。
 
-    普通日为当天末次快照 − 前一日末次快照；跨周重置时按重置前、后两段相加。
+    普通日为当天末次快照 − 前一日末次快照；跨周期重置时按重置前、后两段相加。
     底账首日或快照中断后的首日无连续前值，从当天首次快照起算（partial 标记）。
     返回 [(日期, [行...]), ...]，新日期在前。
     """
@@ -1150,6 +1226,7 @@ def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, lis
     hidden_names = _public_hidden_codex_names() if public else set()
     by_day: dict[str, dict[str, list[tuple[str, float, str]]]] = {}
     dates_by_name: dict[str, list[str]] = {}
+    series_names: dict[str, str] = {}
     with open(LOG_CSV, encoding="utf-8") as f:
         for r in csv.reader(f):
             if len(r) < 4 or not r[0] or not r[0][0].isdigit() or r[2] != "ok":
@@ -1167,23 +1244,28 @@ def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, lis
                 continue
             day_str = r[0][:10]
             reset = r[5] if len(r) > 5 else ""
+            # 窗口类型不同的快照不是同一条曲线（Kimi 从周窗改成月窗），分开统计避免算出假消耗。
+            kind = r[7] if len(r) > 7 and r[7] else "week"
+            series = name if kind == "week" else f"{name}\u0000{kind}"
             day_map = by_day.setdefault(day_str, {})
-            if name not in day_map:
-                day_map[name] = []
-                dates_by_name.setdefault(name, []).append(day_str)
-            day_map[name].append((r[0], pct, reset))
+            if series not in day_map:
+                day_map[series] = []
+                dates_by_name.setdefault(series, []).append(day_str)
+                series_names[series] = name
+            day_map[series].append((r[0], pct, reset))
     prev_day_for: dict[tuple[str, str], str] = {}
-    for name, day_list in dates_by_name.items():
+    for series, day_list in dates_by_name.items():
         sorted_days = sorted(day_list)
         for prev_d, curr_d in zip(sorted_days, sorted_days[1:]):
-            prev_day_for[(curr_d, name)] = prev_d
+            prev_day_for[(curr_d, series)] = prev_d
     dates = sorted(by_day, reverse=True)[:days]
     out = []
     for d in dates:
         rows = []
-        for name, snaps in sorted(by_day[d].items()):
+        for series, snaps in sorted(by_day[d].items()):
+            name = series_names[series]
             snaps.sort()
-            previous_day = prev_day_for.get((d, name))
+            previous_day = prev_day_for.get((d, series))
             try:
                 is_consecutive = (
                     previous_day is not None
@@ -1205,7 +1287,7 @@ def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, lis
             segment_start = sequence[0][1]
             reset = False
             for previous, current in zip(sequence, sequence[1:]):
-                if _is_weekly_reset(previous, current):
+                if _is_window_reset(previous, current):
                     delta += max(0.0, previous[1] - segment_start)
                     segment_start = 0.0
                     reset = True
@@ -1250,7 +1332,7 @@ def _history_html(public: bool, days: int = 7, controls: bool = False,
             source_names.add(name)
             lines.append(
                 f'<div class="hrow dim" data-source="{_html_text(name)}">'
-                f'{_html_text(name)} ↺ 周重置</div>')
+                f'{_html_text(name)} ↺ 周期重置</div>')
         day_meta = f'<span class="hdate-meta">{len(shown)} 项有消耗</span>' if shown else ""
         blocks.append(
             f'<div class="hday" data-day-index="{day_index}">'
@@ -1280,9 +1362,9 @@ def _history_html(public: bool, days: int = 7, controls: bool = False,
         '<div class="hrow dim">所选时间范围内暂无该账号消耗记录</div></div>'
         if controls else ""
     )
-    return ('<div class="section-head"><h2>📊 每日消耗（周计数口径）</h2>' + more + '</div>'
+    return ('<div class="section-head"><h2>📊 每日消耗（主额度口径）</h2>' + more + '</div>'
             + tools + "".join(blocks) + empty_box
-            + '<div class="sub">普通日 = 当天末次快照 − 前一日末次快照；↺ 跨周重置日按重置前后分段相加；'
+            + '<div class="sub">普通日 = 当天末次快照 − 前一日末次快照；↺ 跨周期重置日按重置前后分段相加；'
               '* 底账首日或快照中断后从当天首次快照起算；短时窗口（5h / 当前时段）不计；'
               '底账随快照积累逐日丰富</div>')
 
@@ -1524,7 +1606,7 @@ async function poll(){
     elif page == "overview":
         heading = "🤖 AI 额度监控"
         title = "AI 额度监控"
-        detail = "卡片按周剩余从小到大"
+        detail = "卡片按剩余从小到大"
         content = (
             f'{live_ui}{summary_strip}{banner}{filter_bar}<div class="grid">{cards}</div>'
             f'{_history_html(public, days=2, more_href="history.html", replacements=replacements)}'
@@ -1542,7 +1624,7 @@ async function poll(){
     else:
         heading = "🤖 AI 额度监控"
         title = "AI 额度监控"
-        detail = "卡片按周剩余从小到大"
+        detail = "卡片按剩余从小到大"
         content = (
             f'{live_ui}{summary_strip}{banner}{filter_bar}<div class="grid">{cards}</div>'
             f'{_history_html(public, replacements=replacements)}{_subs_html(public, replacements=replacements)}'
@@ -1744,7 +1826,7 @@ table.ledger td.amt.zero{{color:#8b949e}}
 </style></head><body>
 {navigation}
 <header class="page-head"><div><h1>{heading}</h1>
-<div class="ts">更新于 {now} · {"合成样例 · 离线预览" if demo else "公开快照 · 每小时自动更新" if public else "统一口径：本周已用 / 周重置 · 只读采集"} · {detail}</div></div></header>
+<div class="ts">更新于 {now} · {"合成样例 · 离线预览" if demo else "公开快照 · 每小时自动更新" if public else "统一口径：主额度已用 / 重置 · 只读采集"} · {detail}</div></div></header>
 <main id="quotaContent">{content}</main>
 {freshness}
 {filter_script}
@@ -1881,12 +1963,14 @@ def append_log(rows: list[dict]) -> None:
     with open(LOG_CSV, "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
-            w.writerow(["ts", "name", "status", "used_pct", "used_text", "reset", "fiveh_text"])
+            w.writerow(["ts", "name", "status", "used_pct", "used_text", "reset", "fiveh_text",
+                        "window_kind"])
         ts = dt.datetime.now().isoformat(timespec="seconds")
         for r in rows:
             status = "stale" if r.get("stale") else r["status"]
             w.writerow([ts, r["name"], status, r.get("used_pct", ""),
-                        r.get("used_text", ""), r.get("reset", ""), r.get("fiveh_text", "")])
+                        r.get("used_text", ""), r.get("reset", ""), r.get("fiveh_text", ""),
+                        r.get("window_kind", "week")])
 
 
 def main() -> int:
@@ -1916,7 +2000,8 @@ def main() -> int:
              "used_text": "32%", "fiveh_pct": 18, "fiveh_text": "18%",
              "note": "合成演示数据"},
             {"name": "Kimi · Demo B", "status": "ok", "used_pct": 81,
-             "used_text": "81%", "fiveh_pct": 100, "fiveh_text": "100%",
+             "used_text": "81%", "window_kind": "month", "reset": "2027-01-01 00:00",
+             "fiveh_pct": 100, "fiveh_text": "100%",
              "note": "合成演示数据 · 短窗耗尽"},
             {"name": "Gemini · Demo C", "status": "演示：来源暂不可用",
              "note": "合成异常样例，不伪造 0% 余额"},

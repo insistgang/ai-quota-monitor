@@ -26,18 +26,18 @@
 
 AI coding quotas live in separate clients and web pages: some only show a 5-hour window, some only a weekly limit, some refuse to tell you what is left at all. Working out which subscription to renew first, and how much this month already cost, means switching windows one by one.
 
-AI Quota Monitor collects those numbers into one table and three web pages: a single command that reads the **weekly quota, 5-hour rolling window and reset time** of several accounts, and renders a terminal table, a local card-style dashboard and three public static pages.
+AI Quota Monitor collects those numbers into one table and three web pages: a single command that reads the **total quota (a monthly limit for Kimi, a weekly limit for everyone else), the 5-hour rolling window and the reset time** of several accounts, and renders a terminal table, a local card-style dashboard and three public static pages.
 
-Codex, Kimi and MiniMax are queried on the Sub2API server over SSH. Antigravity reads the account files of the local Antigravity Manager, so every Google account the manager owns gets a card for its Gemini shared pool with a weekly and a 5-hour window (the Claude / GPT-OSS pool of each account is still read, but has not been shown since 2026-11-29). These quota queries do not run model tasks or reset quota.
+Codex and MiniMax are queried on the Sub2API server over SSH; Kimi is read straight from the official Kimi quota endpoint (local Kimi Code Bar / Kimi Code credentials first, the remaining accounts from the credentials stored in Sub2API on the server side) and now has a monthly limit plus a 5-hour window, with no weekly window left. Antigravity reads the account files of the local Antigravity Manager, so every Google account the manager owns gets a card for its Gemini shared pool with a weekly and a 5-hour window (the Claude / GPT-OSS pool of each account is still read, but has not been shown since 2026-11-29). These quota queries do not run model tasks or reset quota.
 
 **📊 Live snapshot (updated hourly, 9:30–23:30 daily)**: https://insistgang.top/ai-quota-monitor/
 
 ## Features
 
-- **One quota vocabulary**: 5-hour windows and weekly limits defined differently by each vendor are normalized into the same fields (weekly used percentage, reset time, optional short window)
-- **See who needs attention first**: cards are ordered by remaining weekly quota; exhausted weekly quotas and nearly empty 5-hour windows get their own alerts
+- **One quota vocabulary**: 5-hour windows and the total limits defined differently by each vendor are normalized into the same fields (used percentage, reset time, optional short window)
+- **See who needs attention first**: cards are ordered by remaining total quota; exhausted quotas and nearly empty 5-hour windows get their own alerts
 - **Three outputs**: a terminal table, machine-readable `--json`, and a local card dashboard via `--html`
-- **A daily spend ledger**: `--log` appends snapshots to `quota-log.csv`, and daily spend is still split correctly across a weekly reset
+- **A daily spend ledger**: `--log` appends snapshots to `quota-log.csv`, and daily spend is still split correctly across a quota reset
 - **Three public pages**: quota overview, daily spend and subscriptions, masked and published to GitHub Pages
 - **Subscriptions and billing**: AI subscriptions next to non-AI renewals (such as `ikuuu`), plus ChatGPT prepaid balance and deduction plans
 - **Scheduled publishing**: macOS launchd runs it hourly — collect → write ledger → refresh the three pages → push, all through a single entry point
@@ -61,7 +61,7 @@ Three tabs answer three different questions: which account needs attention now, 
 
 ![Earlier quota dashboard: source counters, refresh notice, quota cards and two days of spend](docs/assets/dashboard-overview.jpg)
 
-Cards are ordered by remaining weekly quota, so the account that needs action comes first. The main percentage is the weekly usage the vendor actually reported; the 5-hour window is shown separately and never mixed into the weekly number. An unknown weekly window shows `—` instead of a fake 0%.
+Cards are ordered by remaining total quota, so the account that needs action comes first. The main percentage is the usage the vendor actually reported (monthly for Kimi, weekly for everyone else); the 5-hour window is shown separately and never mixed into it. An unknown main window shows `—` instead of a fake 0%.
 
 ### Daily spend
 
@@ -143,13 +143,13 @@ If the finance note itself is missing or unreadable, the public pages still rend
 
 | Source | How it is read |
 |---|---|
-| Kimi for Coding (two accounts) | Sub2API CN quota endpoints, reading the 5h and weekly windows |
+| Kimi for Coding (two accounts) | The official Kimi quota endpoint `coding/v1/usages`: local Kimi Code Bar / Kimi Code credentials first, the remaining accounts queried on the server with the credentials stored in Sub2API; reads the monthly limit and the 5h window, the legacy 7-day window is no longer reported |
 | Codex (OpenAI accounts) | Official usage endpoint using the current Sub2API credentials inside the server; 5h and 7-day windows are separated by their real duration, and Pro plans with only a weekly window are explicitly marked as having no 5h rate limit |
 | MiniMax | Sub2API CN quota endpoints; only the windows the upstream actually returned for this call |
 | Antigravity (Gemini) | Account files of the local Antigravity Manager, per account, using the weekly and 5-hour windows and reset times it actually reports; falls back to the signed-in CLI, while an account missing `quota_groups` becomes an explicit error and uses the cache instead of silently disappearing |
 | Non-AI services (such as `ikuuu`) | Expiry dates read from the private finance notes, surfaced on the subscriptions page and in urgent reminders |
 
-The current snapshot covers six Sub2API accounts (Kimi ×2, Codex ×3, MiniMax ×1) and the Gemini shared pool of the three Google accounts owned by Antigravity Manager — nine cards in total. The Claude / GPT-OSS pool of each account is still collected but hidden by the display layer, so it no longer appears in history either. Older Antigravity history stays separate from the new readings. Doubao is no longer collected for quota, but its membership still shows its expiry on the subscriptions page — it does not appear on the quota board or in daily spend.
+The current snapshot covers six Sub2API accounts (Kimi ×2, Codex ×3, MiniMax ×1, with the Kimi quota read straight from the official endpoint) and the Gemini shared pool of the three Google accounts owned by Antigravity Manager — nine cards in total. The Claude / GPT-OSS pool of each account is still collected but hidden by the display layer, so it no longer appears in history either. Older Antigravity history stays separate from the new readings. Doubao is no longer collected for quota, but its membership still shows its expiry on the subscriptions page — it does not appear on the quota board or in daily spend.
 
 ## Scheduling on macOS (launchd)
 
@@ -202,6 +202,7 @@ A few things to know:
 ai-quota-monitor/
 ├── quota_report.py              # quota aggregation, daily math, HTML rendering
 ├── agy_quota.py                 # local Antigravity quotas (Manager account files + CLI fallback)
+├── kimi_quota.py                # direct Kimi quota reads with local Kimi Code Bar / Kimi Code credentials
 ├── sub2api_quota.py             # private mapping, SSH reads, window validation, per-account retry
 ├── publish_runtime.py           # the single render, commit and push flow
 ├── publish.sh                   # manual publishing entry point
@@ -218,7 +219,7 @@ ai-quota-monitor/
 │   └── assets/                  # real screenshots used by this README
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd schedule template
-├── tests/                       # 153 regression tests
+├── tests/                       # 170 regression tests
 ├── README.md / README_EN.md     # Chinese and English documentation
 ├── ROADMAP.md                   # progress and verification log
 └── LICENSE
@@ -230,13 +231,13 @@ Two runtime artifacts are not tracked: `quota-log.csv` (the daily ledger) and `q
 
 ```bash
 python3 -B -m unittest discover -s tests -q
-python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runtime.py scripts/sub2api_quota_snapshot.py
+python3 -m py_compile quota_report.py agy_quota.py kimi_quota.py sub2api_quota.py publish_runtime.py scripts/sub2api_quota_snapshot.py
 bash -n publish.sh scripts/*.sh
 ```
 
-The 153 tests cover quota calculations, CLI decoding, manager account-file reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
+The 170 tests cover quota calculations, CLI decoding, manager account-file reads, the direct Kimi reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
 
-> Data source documentation last reviewed: 2026-12-07.
+> Data source documentation last reviewed: 2026-12-24.
 
 ## License
 

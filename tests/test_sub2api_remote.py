@@ -87,7 +87,7 @@ class RouteAndPayloadTests(unittest.TestCase):
     def test_routes_use_only_approved_get_paths(self):
         self.assertEqual(
             remote.route_for(5, "kimi"),
-            "http://127.0.0.1:8080/api/v1/admin/cn-providers/accounts/5/quota",
+            "https://api.kimi.com/coding/v1/usages",
         )
         self.assertEqual(
             remote.route_for(9, "minimax"),
@@ -174,6 +174,66 @@ class RouteAndPayloadTests(unittest.TestCase):
         self.assertEqual(timeout, 30)
 
 
+class KimiDirectPayloadTests(unittest.TestCase):
+    """Kimi 额度改为直连官方接口：只认月额度与 5h 窗口。"""
+
+    PAYLOAD = {
+        "usage": {"limit": "100", "remaining": "100", "resetTime": "2026-12-27T17:18:38Z"},
+        "booster_wallet": {"userId": "cnk6v7ucp7f6hkudhhb0"},
+        "usages": {
+            "limit_5h": {"used_ratio": 0.137, "reset_time": "2026-12-24T18:18:37Z"},
+            "limit_month_total": {"used_ratio": 0.6263, "reset_time": "2027-01-01T17:18:48Z"},
+        },
+    }
+
+    def test_monthly_and_five_hour_tiers_are_returned(self):
+        payload = remote._kimi_payload(self.PAYLOAD, 1_900_000_000)
+        self.assertEqual(payload["provider"], "kimi")
+        windows = {tier["window"]: tier for tier in payload["tiers"]}
+        self.assertEqual(set(windows), {"5h", "monthly"})
+        self.assertEqual(windows["monthly"]["used_percent"], 62.6)
+        self.assertEqual(windows["5h"]["used_percent"], 13.7)
+        self.assertEqual(payload["user_id"], "cnk6v7ucp7f6hkudhhb0")
+
+    def test_legacy_weekly_window_is_not_reported(self):
+        payload = remote._kimi_payload(self.PAYLOAD, 1_900_000_000)
+        self.assertNotIn("weekly", {tier["window"] for tier in payload["tiers"]})
+
+    def test_incomplete_payloads_are_rejected(self):
+        for payload in (None, {}, {"usages": {}},
+                        {"usages": {"limit_month_total": {"used_ratio": 0.2, "reset_time": "2027-01-01T17:18:48Z"}}}):
+            with self.subTest(payload=payload):
+                self.assertIsNone(remote._kimi_payload(payload, 1_900_000_000))
+
+    def test_kimi_account_is_read_without_admin_token(self):
+        seen = {}
+
+        def fake_sql(query):
+            if "FROM accounts WHERE id IN" in query:
+                return [{"id": 3, "platform": "kimi"}]
+            if "FROM accounts WHERE id=" in query:
+                return [{"api_key": "kimi-account-key", "base_url": "https://api.kimi.com/coding/v1"}]
+            return []
+
+        def fake_http(url, headers):
+            seen["url"] = url
+            seen["authorization"] = headers["Authorization"]
+            return 200, self.PAYLOAD
+
+        result = remote.collect(
+            encoded_request([{"id": 3, "platform": "kimi"}]),
+            sql_runner=fake_sql,
+            http_reader=fake_http,
+            now=lambda: 1_900_000_000,
+        )
+        account = result["accounts"][0]
+        self.assertEqual(account["http_status"], 200)
+        self.assertEqual(seen["url"], "https://api.kimi.com/coding/v1/usages")
+        self.assertEqual(seen["authorization"], "Bearer kimi-account-key")
+        windows = {tier["window"]: tier for tier in account["data"]["tiers"]}
+        self.assertEqual(windows["monthly"]["used_percent"], 62.6)
+
+
 class CollectionSafetyTests(unittest.TestCase):
     def test_platform_mismatch_skips_provider_request(self):
         calls = []
@@ -249,6 +309,8 @@ class CollectionSafetyTests(unittest.TestCase):
                 return [{"id": 42, "email": "admin@example.invalid", "password_hash": password_hash}]
             if "FROM accounts WHERE id IN" in query:
                 return [{"id": 5, "platform": "kimi"}]
+            if "FROM accounts WHERE id=" in query:
+                return [{"api_key": "kimi-account-key", "base_url": "https://api.kimi.com/coding/v1"}]
             return []
 
         def fake_http(url, headers):
