@@ -1,19 +1,19 @@
 #!/bin/sh
 # 触发额度采集并把结果打印到终端。
-#   quota-check              只查一次并打印结果（不写底账、不改网页、不推送）
-#   quota-check --publish    完整跑一遍：写底账 + 刷新三个公开页 + 提交推送
-#   quota-check publish      同上（两种写法都接受）
+#   quota-check              完整跑一遍：写底账 + 刷新三个公开页 + 提交推送
+#   quota-check --publish    同上（publish 写法也接受）
+#   quota-check --check      只查一次并打印结果（check 写法也接受）
 set -eu
 
 REPO_DIR="${QUOTA_MONITOR_HOME:-$HOME/Desktop/个人工具/ai-quota-monitor}"
 PYTHON_BIN="${QUOTA_PYTHON_BIN:-python3}"
-MODE="check"
+MODE="publish"
 
 for arg in "$@"; do
   case "$arg" in
-    --publish|publish) MODE="publish" ;;
-    --check|check|"") ;;
-    *) printf '未知参数：%s（可用：--publish）\n' "$arg" >&2; exit 2 ;;
+    --publish|publish|"") MODE="publish" ;;
+    --check|check) MODE="check" ;;
+    *) printf '未知参数：%s（可用：--check、--publish）\n' "$arg" >&2; exit 2 ;;
   esac
 done
 

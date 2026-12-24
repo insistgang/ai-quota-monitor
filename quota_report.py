@@ -669,7 +669,7 @@ def _load_finance() -> dict:
                     else ""
                 )
                 out["prepaid"].append(account)
-        m = re.search(r"AI 固定订阅合计（本人实付）：约\s*([\d.]+\s*元/月)", line)
+        m = re.search(r"(?<!非 )AI 固定订阅合计（本人实付）：约\s*([\d.]+\s*元/月)", line)
         if m:
             out["total_ai"] = m.group(1)
         m2 = re.search(r"固定订阅总额约\s*\**([\d.]+\s*元/月)", line)
