@@ -2,13 +2,18 @@
 
 ## 当前状态
 
-- 通过 SSH 读取 6 个 Sub2API 账号（OpenAI ×3、Kimi ×2、MiniMax），通过本机 Antigravity Manager 的账号文件读取其接管的 3 个 Google 账号的 Gemini 共享额度池（管理器不可用时回落到已登录 `agy` CLI），私有映射位于 `~/.cache/ai-quota-monitor/sub2api.json`（权限 `0600`）。说明见 [Sub2API 额度接入](docs/sub2api-quota.md)。
+- 通过 SSH 读取 6 个 Sub2API 账号（OpenAI ×3、MiniMax ×1 与 Kimi ×2 的凭据），通过本机 Antigravity Manager 的账号文件读取其接管的 3 个 Google 账号的 Gemini 共享额度池（管理器不可用时回落到已登录 `agy` CLI），私有映射位于 `~/.cache/ai-quota-monitor/sub2api.json`（权限 `0600`）。说明见 [Sub2API 额度接入](docs/sub2api-quota.md)。
+- Kimi 额度自 2026-12-24 起直连官方 `coding/v1/usages`：本机 Kimi Code Bar / Kimi Code CLI 已登录凭据优先（`kimi_quota.py`，过期令牌跳过、不刷新不改写），其余账号用 Sub2API 保存的 Key 在服务器侧查询。Kimi 只有月额度与 5 小时窗，官方遗留的 7 天窗口不再采用；展示层按 `window_kind` 区分「本周额度／本月额度」。
 - Antigravity 的 Claude / GPT-OSS 共享池仍在 `collect_manager` 中读取，但由展示层 `_quota_hidden` 统一隐藏（卡片、每日消耗与历史同步过滤），自 2026-11-29 起不在公开页出现。
 - 旧本机采集器（豆包 Chrome DOM、Grok、本机 CLI 采集及 `QUOTA_SOURCE=local` 分支）已全部移除；历史底账中停用/隐藏账号通过展示层过滤保留历史隔离。
 - 财务盘点与公开脱敏映射统一由 `~/.cache/ai-quota-monitor/finance.json`（权限 `0600`）驱动：公开页面（概览、每日消耗、订阅账单）对邮箱、实名、银行名与私有账号标识全量脱敏，源码不含硬编码昵称。
 - 订阅账单页卡片与近期到期 KPI 已纳入非 AI 服务续费监测（如 `ikuuu` 到期提醒）。
 
 ## 最近完成
+
+- 2026-12-24 22:10 Kimi 额度口径重构并发布：Kimi for Coding 已取消周额度，官方只保留月额度与 5 小时窗，原 Sub2API 账号额度接口仍返回那个一直没用满的遗留 7 天窗口。新增 `kimi_quota.py` 用本机 Kimi Code Bar / Kimi Code 凭据直连官方接口，服务器侧脚本对 kimi 平台改为读 Sub2API 保存的 Key 后直连同一接口（不再需要管理员 JWT）；行结构新增 `window_kind`，终端、卡片、KPI、提醒与每日消耗页按主窗口类型显示「本周额度／本月额度」，月额度重置跨年带年份；底账新增 `window_kind` 列，周窗与月窗分开统计，口径切换当天不产生假消耗。提醒口径随之调整：Kimi 没有周窗后，月额度离重置还远时 5 小时窗快刷新会提示抓紧用。代码提交 `03a0559`，发布提交 `2bf8763`，Pages 构建 `built`。回归测试 175 项通过。
+
+- 2026-12-24 21:47 手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布：9 行快照全部新鲜（数据时间 21:46—21:47），底账状态全部 `ok`，无失败来源、无旧快照兜底；推送提交 `fc35a41`（首次 push 报 `SSL_ERROR_SYSCALL`，重试后成功），GitHub Pages 构建状态 `built`。
 
 - 2026-12-23 13:38，修复订阅账单页空白：订阅笔记迁移至个人工具 `finance/大模型订阅与消费盘点.md` 后，`~/.cache/ai-quota-monitor/finance.json` 与安装态 launchd plist 的 `QUOTA_FINANCE_MD` 仍指向知识库旧路径，导致订阅数据解析为空并静默发布空 `<main>`。已将 `finance.json` 指向新笔记真源、移除 plist 的 `QUOTA_FINANCE_MD` 覆盖（回归单一配置源并重载任务），并在 `render_public_site` 增加防呆：已配置 `finance_md` 但文件不存在或解析不到订阅/台账时，在写文件前抛错中止发布。新增 2 项回归测试，共 155 项通过。
 
@@ -54,6 +59,10 @@
 - 2026-11-15 06:23 重拍 README 三张页面截图：由 1280×900 视口截图改为整页截图，额度概览从缺 6 张卡片变为完整页面（含 KPI 条、快刷新提醒、9 张卡片与最近两日消耗），每日消耗与订阅账单同样改为整页；为符合公众号图片不超过 2000px 的约束，概览缩放为 1421×2000、订阅账单 1145×2000、每日消耗保持 1440×1799，均为 82 质量 JPEG。
 
 ## 最近验证
+
+- 2026-12-24 22:11 `python3 -B -m unittest discover -s tests`：175 项通过；`py_compile`（含 `kimi_quota.py`）、`bash -n`、`git diff --check` 均通过。真实采集确认 9 行全部新鲜：Kimi 本人账号走本机 Kimi Code Bar 凭据（本月已用 63.1%、月重置 2027-01-02 01:18），Kimi 副账号走服务器侧直连（本月已用 15.7%、月重置 2027-01-17 15:17），官方遗留周窗未被采用。GitHub API 核对远端 `main` 为 `2bf8763`，`pages/builds/latest` 为同一 commit 且状态 `built`；`curl` 抓取线上三页与 `docs/` 产物 SHA-256 逐一一致，线上概览快照时间为 2026-12-24 22:10，页面含 2 张「本月额度（月窗口）」卡片，线上每日消耗页未出现口径切换造成的假消耗。
+
+- 2026-12-24 21:55 `git ls-remote` 因 `SSL_ERROR_SYSCALL` 无法连通 github.com，改用 GitHub API 核对：`repos/insistgang/ai-quota-monitor/commits/main` 为 `fc35a41ff3b8576eada6bdd46e773d3f4a2ab3e1`，`pages/builds/latest` 为同一 commit 且状态 `built`。抓取 https://insistgang.top/ai-quota-monitor/ 概览页显示「更新于 2026-12-24 21:47」，与本地发布产物一致。底账 21:47 快照 9 行状态均为 `ok`，其中 Gemini · 共享额度 · insistgang@gmail.com 无 5h 窗口数据属上游未提供，非采集失败或旧数据兜底。
 
 - 2026-12-07 00:05 `python3 -B -m unittest discover -s tests`：151 项通过；Python 编译、Shell 语法、`git diff --check` 均通过；`validate_readme_pair.py --primary README.md --secondary README_EN.md` 返回 PASS。隔离样例确认缺 `quota_groups` 的账号与健康账号同时保留，异常行不含 token 或虚构百分比；真实 Manager 文件读取 5 行全部 `ok`，模拟缺字段异常可按账号名称命中最近成功快照并标记 `cache_fallback` 与 `stale`。
 
