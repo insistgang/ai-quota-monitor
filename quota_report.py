@@ -1274,7 +1274,8 @@ def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, lis
             except ValueError:
                 is_consecutive = False
             if is_consecutive:
-                previous = sorted(by_day[previous_day][name])[-1]
+                # 前一日末次快照必须取同一条曲线（同类 window_kind），不能按显示名查。
+                previous = sorted(by_day[previous_day][series])[-1]
                 sequence = [previous, *snaps]
                 partial = False
             else:

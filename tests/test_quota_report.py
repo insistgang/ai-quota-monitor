@@ -136,6 +136,27 @@ class DailyDeltaTests(unittest.TestCase):
         self.assertEqual(by_name["Kimi · 本人"]["delta"], 1.0)
         self.assertTrue(by_name["Kimi · 本人"]["partial"])
 
+    def test_month_kind_series_uses_same_series_on_previous_day(self):
+        # 只有月窗口径（非 week）的源跨天连续时，前一日末次快照要按同一 series 取；
+        # 旧实现按显示名查，遇到前一日只有月窗行时会 KeyError，或误取同日残留的周窗曲线。
+        rows = self._daily_rows([
+            ["2026-08-19T23:31:00", "Kimi · 本人", "ok", "60", "60%", "2027-01-02 01:18", "", "week"],
+            ["2026-08-19T23:40:00", "Kimi · 本人", "ok", "62", "62%", "2027-01-02 01:18", "", "month"],
+            ["2026-08-20T23:30:00", "Kimi · 本人", "ok", "65", "65%", "2027-01-02 01:18", "", "month"],
+        ])
+        self.assertEqual(rows, [
+            {"name": "Kimi · 本人", "delta": 3.0, "reset": False, "partial": False},
+        ])
+
+    def test_month_kind_series_only_snapshot_does_not_crash_history(self):
+        rows = self._daily_rows([
+            ["2026-08-19T23:30:00", "Kimi · 本人", "ok", "62", "62%", "2027-01-02 01:18", "", "month"],
+            ["2026-08-20T23:30:00", "Kimi · 本人", "ok", "65", "65%", "2027-01-02 01:18", "", "month"],
+        ])
+        self.assertEqual(rows, [
+            {"name": "Kimi · 本人", "delta": 3.0, "reset": False, "partial": False},
+        ])
+
     def test_reset_day_counts_usage_before_and_after_windows_roll_over(self):
         rows = self._daily_rows([
             ["2026-08-19T23:31:00", "Codex · Win", "ok", "75", "75%", "08-20 13:38", ""],

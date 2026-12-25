@@ -12,6 +12,7 @@
 
 ## 最近完成
 
+- 2026-12-26 01:18 修复每日消耗历史在非周窗（Kimi 月额度）源上取前一日基线错误：`_daily_deltas` 用显示名查前一日快照，而 `by_day` 的键是带 `window_kind` 后缀的 series；12-24 同时有周窗与月窗行时静默混用曲线，12-25 起只剩月窗行时直接 `KeyError: 'Kimi · Andy'` 导致 `--html` 阶段中止、发布失败。改为按同一 `series` 取前一日末次快照，并补 2 项回归测试（同日残留周窗行不串用、仅月窗行不崩溃），测试 185 → 187。修复后手动执行 `scripts/quota-check.sh --publish` 成功：推送快照提交 `7109eb4`（2026-12-26 01:17），GitHub Pages 构建 `built`，线上看板更新于 2026-12-26 01:17。
 - 2026-12-26 00:50 仓库体积收敛与回归：按主人指示删除 `.tmp/am-src` 剩余上游源码树与 `.tmp/am-fix/backup`，只保留 `.tmp/am-fix/fix.patch`（修改 Antigravity Manager 更新器那份补丁）；项目由清理前 3.4 GB 降到 38 MB（本体 35 MB，其中 `.git` 占 35 MB）；`python3 -B -m unittest discover -s tests -q` 185 项全部通过。
 - 2026-12-25 23:01 本机工具环境一轮排查与修复：① 按用户决定卸载 CC Switch（4.0.42）：先优雅退出让其清理 Live 接管（确认 Claude Desktop 配置/钥匙串无残留），再把 `/Applications/CC Switch.app`、`~/.cc-switch`、`~/Library/Application Support|Caches|Preferences|WebKit` 相关文件全部移入 `~/.Trash/CC-Switch-uninstall-20261225-2259/`（699 MB，可从废纸篓恢复），并清掉 Homebrew cask 台账残留（`brew uninstall --cask cc-switch`）；顺带确认只有它属于与 Antigravity Manager 同类的 Tauri 更新器代理风险，卸载后无需打补丁；② 修复 `claude update` 失败：删除 `~/.local/bin/claude` 与 `~/.local/lib/node_modules/@anthropic-ai/claude-code` 旧重复安装（2.1.330，已移入 `~/.Trash/claude-duplicate-install-20261225-2259/`），在 `~/.npmrc` 的 `allow-scripts` 追加 `@anthropic-ai/claude-code` 并执行 `node install.cjs` 补装 native binary；默认 `~/.nvm/.../bin/claude` 恢复可用并实测 `claude update` 从 2.1.347 升到 2.1.358；`harness_scan.sh` 现在正常读到 claude 版本（此前报 native binary not installed）；agy 的 skipped 是运行中实例被 busy 守卫跳过（设计行为）；③ 修复 `~/.local/bin/ops-daily-git.py` 的 launchd 同步失败（原备份在 `.tmp/ops-daily-git-fix/ops-daily-git.py.bak`）：环境变量缺失时解析 `scutil --proxy` 系统代理供 git HTTPS 使用，SSH 改走 `ssh.github.com:443` 并沿用 `github.com` 主机指纹，fetch/push 增加 3 次退避重试；用同 launchd 最小环境实测两仓库同步成功（exit 0）；④ Clash Verge 两条 `no-mad-sub.one` 订阅间歇更新失败，属订阅源 HTTP/2 协议错误与异常响应，非本机代码问题，未改。
 
@@ -49,27 +50,18 @@
 
 - 2026-11-22 15:25 先只查（`scripts/quota-check.sh`，不写底账、不推送）后手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布：9 个来源（Sub2API 6 个账号 + Antigravity CLI 3 个额度组）全部新鲜（数据时间 15:25），无失败来源、无旧快照兜底；生成 15:25 快照，推送提交 `05b38b5`，GitHub Pages 构建状态 `built`，线上三页与本地发布产物 SHA-256 逐一一致。仍有两处源端缺项：Gemini · 4 Argon 无 5h 窗口数据（Antigravity CLI 对该组不提供 5h 桶）、Codex · phwdrvocd09162@hotmail.com 无 5h 行（上游未提供），均非采集失败。本次未改动采集代码。
 
-- 2026-11-22 13:26 手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布：9 个来源（Sub2API 6 个账号 + Antigravity CLI 3 个额度组）全部新鲜（数据时间 13:24），无失败来源、无旧快照兜底；生成 13:24 快照，推送提交 `0fc5c4d`，GitHub Pages 构建状态 `built`，线上三页与本地发布产物哈希一致。本次未改动采集代码。
 
-- 2026-11-22 02:44 提交并推送 `ROADMAP.md` 后再次手动发布：生成 02:43 快照，推送提交 `85c253b`，9 个来源全部新鲜；GitHub Pages 构建状态 `built`，线上三页与本地发布产物逐字一致。
 
-- 2026-11-22 02:12 手动执行 `scripts/quota-check.sh --publish` 完成一次采集与公开发布：9 个来源（Sub2API 6 个账号 + Antigravity CLI 3 个额度组）全部新鲜，无失败来源、无旧快照兜底；生成 02:10 快照，推送提交 `c0a29fd`，GitHub Pages 构建状态 `built`，线上三页与本地发布产物逐字一致。本次未改动采集代码。
 
-- 2026-11-21 00:35 按本人确认处理订阅口径：豆包会员保留使用至 2026-12-15、到期不续，订阅页恢复显示其到期提醒（额度卡片与每日消耗仍过滤）；Google AI Pro（土区）12-05 到期不续，到期时再定。拆分订阅页与额度页的过滤规则，新增回归测试。
 
-- 2026-11-18 21:52 按本人确认更新 Gemini 会员口径：土区 Google AI Pro 到期日改为 **2026-12-05**；11-18 凌晨免费兑换的 18 个月 Gemini Ultra 20 于同日 16:00 掉费后切回 Pro，未实际生效。订阅页不再显示 2028-03-11。
 
-- 2026-11-18 16:55 Antigravity 改为按 CLI 实际返回的模型组逐组成卡：Gemini、Claude / GPT-OSS 共享池各带周窗与 5 小时窗，Gemini 4 Argon 作为独立周额度单独显示。
 
-- 2026-11-18 14:49 Antigravity 改用本机 CLI 原生额度命令；不再查询已移除的服务器账号。两个共享池分别显示周窗与 5 小时窗，旧分模型历史单独保留。
 
-- 2026-11-17 19:19 按根目录 `日记.md` 的 11-17 记录新增 CodeBuddy（WorkBuddy 接入）年费 672 元：订阅页同步年费、2027-11-17 推算到期日和“自动续费未确认”边界，不与已有 Kimi 年费重复计收；AI 固定月均更新为 996 元、含非 AI 合计 1036 元，历史台账增至 25 笔。同步知识库订阅盘点，新增订阅解析回归测试并更新中英文测试计数。
 
-- 2026-11-15 13:51 按 README 编写规范重写中英文 README（面向第一次了解项目的读者）：新增「主要功能」「配置」「技术栈与运行环境」三节，补全部 CLI 参数表、私有配置与环境变量表、测试按文件分布明细与「文档最后核对」时间；逐项对照代码后修正 `finance.json` 缺失时的行为描述（实为公开页生成失败，而非只缺订阅内容），并补写 launchd 入口依赖 `QUOTA_MONITOR_HOME` 指向仓库根目录的前提。
-- 2026-11-15 06:23 重拍 README 三张页面截图：由 1280×900 视口截图改为整页截图，额度概览从缺 6 张卡片变为完整页面（含 KPI 条、快刷新提醒、9 张卡片与最近两日消耗），每日消耗与订阅账单同样改为整页；为符合公众号图片不超过 2000px 的约束，概览缩放为 1421×2000、订阅账单 1145×2000、每日消耗保持 1440×1799，均为 82 质量 JPEG。
 
 ## 最近验证
 
+- 2026-12-26 01:18 `python3 -B -m unittest discover -s tests -q`：187 项通过；`py_compile quota_report.py` 通过。`scripts/quota-check.sh --publish` 采集 9 行全部 `ok`（数据时间 12-26 01:16—01:17），无失败来源、无旧快照兜底；远端 `main` = `7109eb4`，`pages/builds/latest` 状态 `built`，抓取 https://insistgang.top/ai-quota-monitor/ 显示「更新于 2026-12-26 01:17」。
 - 2026-12-25 10:03 `python3 -B -m unittest discover -s tests`：185 项通过；`py_compile`（含 `kimi_quota.py`）、`bash -n`、`git diff --check` 均通过。真实采集确认 9 行全部新鲜：MiniMax 走官方 `coding_plan/remains`（周额度 0%、重置 12-28 00:00，5h 窗 16%、重置 12-25 10:00，备注「MiniMax 官方 API」），Kimi 两账号仍为月额度（本人 63.9%／月重置 2027-01-02 01:18，Andy 15.7%／月重置 2027-01-17 15:17）。GitHub API 核对远端 `main` 为 `17b07d0`，`pages/builds/latest` 为同一 commit 且状态 `built`；`curl` 抓取线上三页与 `docs/` 产物 SHA-256 逐一一致，线上概览快照时间为 2026-12-25 09:59，MiniMax 卡片显示「本周额度（周窗口）」与 5h 限流窗两个窗口。
 
 - 2026-12-24 22:11 `python3 -B -m unittest discover -s tests`：175 项通过；`py_compile`（含 `kimi_quota.py`）、`bash -n`、`git diff --check` 均通过。真实采集确认 9 行全部新鲜：Kimi 本人账号走本机 Kimi Code Bar 凭据（本月已用 63.1%、月重置 2027-01-02 01:18），Kimi 副账号走服务器侧直连（本月已用 15.7%、月重置 2027-01-17 15:17），官方遗留周窗未被采用。GitHub API 核对远端 `main` 为 `2bf8763`，`pages/builds/latest` 为同一 commit 且状态 `built`；`curl` 抓取线上三页与 `docs/` 产物 SHA-256 逐一一致，线上概览快照时间为 2026-12-24 22:10，页面含 2 张「本月额度（月窗口）」卡片，线上每日消耗页未出现口径切换造成的假消耗。
@@ -105,7 +97,3 @@
 
 - 2026-11-17 19:19 `python3 -B -m unittest discover -s tests -q`：118 项通过；实际财务笔记解析确认年费、日期、合计和公开页内容。提交 `bc82f73` 推送后 GitHub Pages 构建状态 `built`，正式 `subscriptions.html` 可见 CodeBuddy、672.00 元、2027-11-17 到期、996 元/月、1036 元/月及 25 笔台账。本次只更新订阅页，不重新采集或改写其他额度快照。
 - 2026-11-15 13:51 `validate_readme_pair.py --primary README.md --secondary README_EN.md`：PASS；`python3 -B -m unittest discover -s tests`：117 项通过（10 + 60 + 30 + 17，按文件核对与 README 描述一致）；README 中的命令、参数、路径与环境变量逐项对照 `quota_report.py`、`sub2api_quota.py`、`publish_runtime.py`、`scripts/*.sh` 与 `examples/com.leo.quota-report.plist` 核验；README 标注的文档最后核对时间为 2026-11-15。
-- 2026-11-15 06:23 三张截图由 Playwright 对线上 https://insistgang.top/ai-quota-monitor/ 三个页面以 1440×900 视口、`--full-page` 整页拍摄，逐张人工查看确认内容完整、邮箱已打码、页面无 Grok 字样；像素尺寸用 JPEG SOF 标记解析复核，最大边均不超过 2000px；`validate_readme_pair.py`：PASS。
-- 2026-11-15 06:14 线上 https://insistgang.top/ai-quota-monitor/ 三页实测 Grok 命中均为 0；`docs/index.html`、`docs/history.html`、`docs/subscriptions.html` 与线上响应逐字一致（`cmp`），页面生成时间为 2026-11-15 06:13；订阅页消费台账由 25 笔变为 24 笔，历史消费台账 KPI 同步为 24 笔。发布前已备份财务笔记到 `.tmp/finance-note-grok-removal/`，笔记所在 `~/Documents/knowledge` 为 git 仓库可回滚。
-- 2026-11-15 06:12 `validate_readme_pair.py --primary README.md --secondary README_EN.md`：PASS；`python3 -B -m unittest discover -s tests`：117 项通过；`git grep -i grok` 在 README.md、README_EN.md、docs/project-design.md 已无命中，采集端四个文件 grep grok 无命中；仓库简介经 `gh api` 复核已更新。代码内剩余 Grok 字样仅三处：展示层名称过滤、订阅页图标映射与对应回归测试，均有保留理由。
-- 2026-11-15 06:02 `validate_readme_pair.py --primary README.md --secondary README_EN.md`：PASS（语言互链、同步标记、代码块一致、链接集合一致、代码内技术 Token 一致、本地相对目标均存在）；`python3 -B -m unittest discover -s tests`：117 项通过；README 中的账号数（9）、底账快照区间（2026-08-19 起 1224 次）与测试数量均取自本地实际数据与运行结果。
