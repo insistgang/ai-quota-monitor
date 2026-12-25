@@ -1,5 +1,6 @@
 import datetime as dt
 import importlib.util
+import io
 import os
 import plistlib
 import subprocess
@@ -147,6 +148,91 @@ class LaunchdEntrypointTests(unittest.TestCase):
 
 
 class PublishRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        stderr = patch("sys.stderr", new_callable=io.StringIO)
+        self.push_log = stderr.start()
+        self.addCleanup(stderr.stop)
+
+    def test_tls_failure_switches_to_verified_ssh_for_the_same_repo_only(self):
+        runtime = _load_publish_runtime()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = repo / "git"
+            git.write_text(
+                '#!/bin/sh\n'
+                'echo "$*|$GIT_SSH_COMMAND|$GIT_TERMINAL_PROMPT" >> attempts\n'
+                'case "$2" in\n'
+                '  https:*) echo "fatal: LibreSSL SSL_connect: SSL_ERROR_SYSCALL" >&2; exit 128 ;;\n'
+                'esac\n'
+            )
+            git.chmod(0o755)
+            env = {"PATH": str(repo)}
+            with patch("time.sleep"):
+                runtime._push_with_retries(repo, env)
+            first, second = (repo / "attempts").read_text().splitlines()
+            self.assertEqual(first, f"push {runtime.PUSH_REMOTE} main||0")
+            command, ssh, prompt = second.split("|")
+            self.assertEqual(command, "push git@github.com:insistgang/ai-quota-monitor.git main")
+            self.assertEqual(prompt, "0")
+            for option in ("HostName=ssh.github.com", "Port=443", "HostKeyAlias=github.com",
+                           "BatchMode=yes", "StrictHostKeyChecking=yes", "UpdateHostKeys=no"):
+                self.assertIn(option, ssh)
+            self.assertEqual(env, {"PATH": str(repo)})
+            self.assertIn("SSL_ERROR_SYSCALL", self.push_log.getvalue())
+            self.assertIn("2/3 via SSH 443", self.push_log.getvalue())
+            self.assertRegex(self.push_log.getvalue(), r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2} .*1/3 via HTTPS")
+
+    def test_permanent_https_errors_stop_without_ssh_or_retries(self):
+        runtime = _load_publish_runtime()
+        for message in ("Authentication failed", "The requested URL returned error: 403",
+                        "SSL certificate problem: certificate has expired",
+                        "! [rejected] main -> main (non-fast-forward)"):
+            with self.subTest(message=message), patch("time.sleep") as sleep, \
+                    patch.object(runtime, "_run", side_effect=subprocess.CalledProcessError(
+                        128, "git push", stderr=message)) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    runtime._push_with_retries(REPO_ROOT, {})
+                run.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_missing_ssh_key_returns_to_https_without_ssh_overrides(self):
+        runtime = _load_publish_runtime()
+        with patch("time.sleep"), patch.object(runtime, "_run", side_effect=[
+            subprocess.TimeoutExpired("git push", 60),
+            subprocess.CalledProcessError(128, "git push", stderr="Permission denied (publickey)."),
+            subprocess.CompletedProcess("git push", 0),
+        ]) as run:
+            runtime._push_with_retries(REPO_ROOT, {})
+        first, second, third = run.call_args_list
+        self.assertEqual(first.args[0], ("git", "push", runtime.PUSH_REMOTE, "main"))
+        self.assertIn("GIT_SSH_COMMAND", second.kwargs["env"])
+        self.assertNotIn("GIT_SSH_COMMAND", first.kwargs["env"])
+        self.assertEqual(first, third)
+
+    def test_ssh_remote_refusal_is_not_retried(self):
+        runtime = _load_publish_runtime()
+        for message in ("ERROR: Permission to owner/repo.git denied to user.",
+                        "! [remote rejected] main -> main (protected branch)"):
+            with self.subTest(message=message), patch("time.sleep"), \
+                    patch.object(runtime, "_run", side_effect=[
+                        subprocess.TimeoutExpired("git push", 60),
+                        subprocess.CompletedProcess("git push", 1, stderr=message),
+                        subprocess.CompletedProcess("git push", 0),
+                    ]) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    runtime._push_with_retries(REPO_ROOT, {})
+                self.assertEqual(run.call_count, 2)
+
+    def test_timeout_on_another_remote_never_redirects_to_github(self):
+        runtime = _load_publish_runtime()
+        with patch.object(runtime, "PUSH_REMOTE", "https://example.org/other/repo.git"), \
+                patch("time.sleep"), patch.object(runtime, "_run", side_effect=[
+                    subprocess.TimeoutExpired("git push", 60),
+                    subprocess.CompletedProcess("git push", 0),
+                ]) as run:
+            runtime._push_with_retries(REPO_ROOT, {})
+        self.assertEqual(run.call_args_list[0], run.call_args_list[1])
+
     def test_runtime_generates_and_commits_only_the_three_public_pages(self):
         self.assertTrue(PUBLISH_RUNTIME.is_file(), "缺少集中式 Python 发布入口")
         publish_runtime = _load_publish_runtime()
@@ -223,7 +309,7 @@ class PublishRuntimeTests(unittest.TestCase):
                 if command[:2] == ("git", "push"):
                     push_attempts.append((tuple(command), kwargs))
                     if len(push_attempts) == 1:
-                        raise subprocess.CalledProcessError(1, command)
+                        raise subprocess.CalledProcessError(1, command, stderr="SSL_ERROR_SYSCALL")
                     if len(push_attempts) == 2:
                         raise subprocess.TimeoutExpired(command, kwargs["timeout"])
                     return subprocess.CompletedProcess(command, 0)

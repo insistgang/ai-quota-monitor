@@ -25,6 +25,11 @@ MAX_UNHEALTHY_SOURCES = 1
 PUSH_RETRY_ATTEMPTS = 3
 PUSH_RETRY_DELAY_SECONDS = 2
 PUSH_TIMEOUT_SECONDS = 60
+# Use the existing github.com identity and host key, without changing ~/.ssh.
+GITHUB_SSH_COMMAND = (
+    "ssh -o HostName=ssh.github.com -o Port=443 -o HostKeyAlias=github.com "
+    "-o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ConnectTimeout=10"
+)
 
 
 def _runtime_env() -> dict[str, str]:
@@ -57,6 +62,7 @@ def _run(
     env: dict[str, str],
     check: bool = True,
     timeout: float | None = None,
+    capture_stderr: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         list(command),
@@ -65,26 +71,67 @@ def _run(
         check=check,
         text=True,
         timeout=timeout,
+        stderr=subprocess.PIPE if capture_stderr else None,
     )
 
 
+def _retryable_push_error(stderr: str, *, use_ssh: bool) -> bool:
+    error = stderr.lower()
+    if any(marker in error for marker in (
+        "[rejected]", "[remote rejected]", "error: permission to ", "repository not found",
+        "authentication failed", "ssl certificate problem", "certificate verification failed",
+    )):
+        return False
+    # The optional SSH route may lack a usable key or a non-interactive agent.
+    if use_ssh:
+        return True
+    return any(marker in error for marker in (
+        "ssl_error_syscall", "ssl connection timeout", "tls connect error",
+        "failed to connect", "could not resolve host", "connection reset",
+        "timed out", "empty reply from server", "connection was terminated",
+        "the requested url returned error: 50",
+    ))
+
+
 def _push_with_retries(repo: Path, env: dict[str, str]) -> None:
-    command = ("git", "push", PUSH_REMOTE, "main")
-    push_env = env.copy()
-    push_env["GIT_TERMINAL_PROMPT"] = "0"
+    https_env = dict(env, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    github = "https://github.com/"
     for attempt in range(PUSH_RETRY_ATTEMPTS):
+        use_ssh = attempt == 1 and PUSH_REMOTE.startswith(github)
+        remote = PUSH_REMOTE
+        push_env = https_env
+        if use_ssh:
+            remote = "git@github.com:" + PUSH_REMOTE.removeprefix(github)
+            push_env = dict(https_env, GIT_SSH_COMMAND=GITHUB_SSH_COMMAND)
+        transport = "SSH 443" if use_ssh else "HTTPS"
+        print(
+            f"{dt.datetime.now().isoformat(timespec='seconds')} [publish] "
+            f"git push {attempt + 1}/{PUSH_RETRY_ATTEMPTS} via {transport}",
+            file=sys.stderr, flush=True,
+        )
         try:
-            _run(
-                command,
+            result = _run(
+                ("git", "push", remote, "main"),
                 repo=repo,
                 env=push_env,
                 timeout=PUSH_TIMEOUT_SECONDS,
+                check=False,
+                capture_stderr=True,
             )
+            if result.stderr:
+                print(result.stderr.rstrip(), file=sys.stderr)
+            result.check_returncode()
             return
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            print(f"[publish] {transport} timed out after {PUSH_TIMEOUT_SECONDS}s", file=sys.stderr)
             if attempt == PUSH_RETRY_ATTEMPTS - 1:
                 raise
-            time.sleep(PUSH_RETRY_DELAY_SECONDS)
+        except subprocess.CalledProcessError as exc:
+            if attempt == PUSH_RETRY_ATTEMPTS - 1 or not _retryable_push_error(
+                exc.stderr or "", use_ssh=use_ssh,
+            ):
+                raise
+        time.sleep(PUSH_RETRY_DELAY_SECONDS)
 
 
 def publish(
