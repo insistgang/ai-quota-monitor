@@ -28,7 +28,7 @@ AI coding quotas live in separate clients and web pages: some only show a 5-hour
 
 AI Quota Monitor collects those numbers into one table and three web pages: a single command that reads the **total quota (a monthly limit for Kimi, a weekly limit for everyone else), the 5-hour rolling window and the reset time** of several accounts, and renders a terminal table, a local card-style dashboard and three public static pages.
 
-Codex and MiniMax are queried on the Sub2API server over SSH; Kimi is read straight from the official Kimi quota endpoint (local Kimi Code Bar / Kimi Code credentials first, the remaining accounts from the credentials stored in Sub2API on the server side) and now has a monthly limit plus a 5-hour window, with no weekly window left. Antigravity reads the account files of the local Antigravity Manager, so every Google account the manager owns gets a card for its Gemini shared pool with a weekly and a 5-hour window (the Claude / GPT-OSS pool of each account is still read, but has not been shown since 2026-11-29). These quota queries do not run model tasks or reset quota.
+Codex is queried on the Sub2API server over SSH; Kimi and MiniMax are read straight from their official quota endpoints (Kimi with local Kimi Code Bar / Kimi Code credentials first, MiniMax with the official key stored in Sub2API on the server side), and Kimi now has a monthly limit plus a 5-hour window, with no weekly window left. Antigravity reads the account files of the local Antigravity Manager, so every Google account the manager owns gets a card for its Gemini shared pool with a weekly and a 5-hour window (the Claude / GPT-OSS pool of each account is still read, but has not been shown since 2026-11-29). These quota queries do not run model tasks or reset quota.
 
 **📊 Live snapshot (updated hourly, 9:30–23:30 daily)**: https://insistgang.top/ai-quota-monitor/
 
@@ -145,11 +145,11 @@ If the finance note itself is missing or unreadable, the public pages still rend
 |---|---|
 | Kimi for Coding (two accounts) | The official Kimi quota endpoint `coding/v1/usages`: local Kimi Code Bar / Kimi Code credentials first, the remaining accounts queried on the server with the credentials stored in Sub2API; reads the monthly limit and the 5h window, the legacy 7-day window is no longer reported |
 | Codex (OpenAI accounts) | Official usage endpoint using the current Sub2API credentials inside the server; 5h and 7-day windows are separated by their real duration, and Pro plans with only a weekly window are explicitly marked as having no 5h rate limit |
-| MiniMax | Sub2API CN quota endpoints; only the windows the upstream actually returned for this call |
+| MiniMax | The official MiniMax quota endpoint `coding_plan/remains` with the official key stored in Sub2API; reads the 5h and weekly windows, the video pool is not part of the coding plan |
 | Antigravity (Gemini) | Account files of the local Antigravity Manager, per account, using the weekly and 5-hour windows and reset times it actually reports; falls back to the signed-in CLI, while an account missing `quota_groups` becomes an explicit error and uses the cache instead of silently disappearing |
 | Non-AI services (such as `ikuuu`) | Expiry dates read from the private finance notes, surfaced on the subscriptions page and in urgent reminders |
 
-The current snapshot covers six Sub2API accounts (Kimi ×2, Codex ×3, MiniMax ×1, with the Kimi quota read straight from the official endpoint) and the Gemini shared pool of the three Google accounts owned by Antigravity Manager — nine cards in total. The Claude / GPT-OSS pool of each account is still collected but hidden by the display layer, so it no longer appears in history either. Older Antigravity history stays separate from the new readings. Doubao is no longer collected for quota, but its membership still shows its expiry on the subscriptions page — it does not appear on the quota board or in daily spend.
+The current snapshot covers six Sub2API accounts (Kimi ×2, Codex ×3, MiniMax ×1, with the Kimi and MiniMax quotas read straight from the official endpoints) and the Gemini shared pool of the three Google accounts owned by Antigravity Manager — nine cards in total. The Claude / GPT-OSS pool of each account is still collected but hidden by the display layer, so it no longer appears in history either. Older Antigravity history stays separate from the new readings. Doubao is no longer collected for quota, but its membership still shows its expiry on the subscriptions page — it does not appear on the quota board or in daily spend.
 
 ## Scheduling on macOS (launchd)
 
@@ -171,7 +171,7 @@ A few things to know:
 
 ## Privacy and security
 
-- Sub2API queries run inside the server; Antigravity only reads the Antigravity Manager account files and the result of the read-only `am refresh`, never the OAuth credentials (`am list --json` carries tokens and is not called)
+- Sub2API queries run inside the server; the official Kimi and MiniMax keys are only used on the server side, and the local Kimi credentials are read as they are — never refreshed or written back; Antigravity only reads the Antigravity Manager account files and the result of the read-only `am refresh`, never the OAuth credentials (`am list --json` carries tokens and is not called)
 - Keys, tokens and admin password digests are never printed or cached; short-lived server-side credentials exist only in the collector process memory, and SSH brings back nothing but the allowed quota fields
 - The local dashboard, the live server and the public pages mask emails by default (for example `f***@163.com`); public pages additionally apply `public_replacements` from `finance.json` to strip real names, bank names and private account nicknames, while the local ledger keeps the original identifiers for continuous statistics
 - `quota-log.csv` and `quota-dashboard.html` contain your usage data and are excluded by `.gitignore`, so they cannot leak into the repository
@@ -182,7 +182,8 @@ A few things to know:
 - The 5-hour window never counts towards "daily spend", otherwise one usage burst would be counted twice
 - Once the weekly quota is exhausted (3% or less remaining), the card switches to "used up" instead of nudging you to spend the 5-hour window
 - When collection fails, the last valid snapshot is kept and labelled with the failure reason — no pretending to be live, and no writing it as 0%
-- GitHub pushes are retried up to 3 times with a 60-second timeout each; on failure the local commit is kept and the next scheduled run pushes it
+- GitHub pushes start over HTTPS. On a connection timeout or interrupted handshake, the second attempt uses [SSH on port 443](https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port). If that connection is unavailable, the final attempt uses HTTPS. Each attempt has a 60-second timeout. The next scheduled run picks up any unsent commits.
+- The fallback uses the local SSH identity and trusted host key for `github.com`. It never accepts new keys automatically. Repository access denials and branch conflicts stop the push. See `launchd.stderr.log` for timestamps, transports and Git errors.
 
 ## Tech stack and requirements
 
@@ -219,7 +220,7 @@ ai-quota-monitor/
 │   └── assets/                  # real screenshots used by this README
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd schedule template
-├── tests/                       # 170 regression tests
+├── tests/                       # 180 regression tests
 ├── README.md / README_EN.md     # Chinese and English documentation
 ├── ROADMAP.md                   # progress and verification log
 └── LICENSE
@@ -235,7 +236,7 @@ python3 -m py_compile quota_report.py agy_quota.py kimi_quota.py sub2api_quota.p
 bash -n publish.sh scripts/*.sh
 ```
 
-The 170 tests cover quota calculations, CLI decoding, manager account-file reads, the direct Kimi reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
+The 180 tests cover quota calculations, CLI decoding, manager account-file reads, the direct Kimi reads, Sub2API reads and retries, masking and publishing. The acceptance checklist lives in [project design notes](docs/project-design.md) (Chinese).
 
 > Data source documentation last reviewed: 2026-12-24.
 

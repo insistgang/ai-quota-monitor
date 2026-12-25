@@ -8,7 +8,7 @@
 
 SQL 连接强制只读。脚本读取数据库持久化的 JWT 签名密钥和管理员身份摘要，在服务器进程内生成 180 秒有效的认证。管理员认证、模型凭据及密码摘要不写入输出，不复制到 Mac。请求限制为固定 GET 路径、固定官方用量地址，不接受任意 URL；不跟随跳转，并保持 HTTPS 证书验证。
 
-MiniMax 使用 Sub2API 账号查询接口。这些查询可能由 Sub2API 更新自身额度缓存，账号刷新仍由 Sub2API 管理。
+MiniMax 直连官方 `https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains`（国际站为 `api.minimax.io`）：服务器侧从 Sub2API 数据库读取该账号保存的官方 Key 后发起一次 GET，主机只允许官方域名，路径固定。官方响应里 `model_name` 为 `general` 的条目才是编码套餐额度，`video` 是独立额度池、不计入；自 2026-06-01 起 `current_interval_*_count` 恒为 0，只有 `current_interval_remaining_percent` 与 `current_weekly_remaining_percent` 可用，分别对应 5 小时窗与周窗。
 
 Kimi 直连官方 `https://api.kimi.com/coding/v1/usages`：服务器侧从 Sub2API 数据库读取该账号保存的 API Key 后发起一次 GET，只读额度状态，不刷新凭据、不发送模型任务、不消费重置券。本机 Kimi Code Bar（`~/Library/Application Support/KimiCodeBar/credentials.json`）与 Kimi Code CLI 已登录的凭据也会被读取，同一账号以本机数据为准（按业务账号 id 对齐）；过期令牌直接跳过，不做刷新，也不改写 App 的凭据文件。官方响应里的 `usages.limit_month_total` 是月额度、`usages.limit_5h` 是 5 小时窗，顶层 `usage` 是官方遗留的 7 天窗口（一直未用满），监控器不采用。
 
@@ -42,7 +42,7 @@ OpenAI 单独在服务器读取 Sub2API 当前账号的访问令牌，向官方 
 - OpenAI 按明确的 18000／604800 秒窗口区分 5h 与 7 天，不按 primary／secondary 的位置猜测。只有周窗的套餐不会出现虚构的 5h 值。
 - OpenAI 的 `plan_type` 为 `pro`、`prolite` 或 `promax`，且响应确有周窗、没有短窗时，行内标记 `fiveh_exempt`：终端和卡片明确显示「Pro 套餐无 5h 限流窗」，备注中的套餐名统一显示为 Pro。Plus 等非 Pro 套餐只有周窗时不套用这个结论；Pro 套餐若实际返回短窗，仍按真实短窗显示。
 - Kimi 只采用官方返回的月额度与 5 小时窗，不采用遗留的 7 天窗口；月额度重置时间跨年时带年份显示。MiniMax 只采用本次返回的 `tiers`，不把旧 `extra` 中已缺失的周窗当作刷新成功。允许供应商返回超出 100% 的真实已用值；剩余显示为 0，进度条限制在 100% 内。
-- MiniMax 仅有 5h 滑动窗口无周额度，卡片直接展示 5h 窗口并计算剩余，避免展示空置的周额度占位符。
+- MiniMax 从官方接口取 5h 与周窗口：官方没有返回的窗口不补 0%，卡片退化为只展示 5h 窗口。
 - 未返回的周额度显示 `—`，不填成 0%。没有任何可识别窗口、认证失败或数据无效时显示异常。
 - 超过五分钟、时间未知、时间明显超前或周窗口已过期的样本标为旧数据。过期短时窗口不会覆盖仍有效的周数据。
 - 只重试失败或过期的 Sub2API 账号，新鲜成功账号不会重复请求。Sub2API 来源失败时不会切到本机 CLI。

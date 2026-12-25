@@ -190,7 +190,7 @@ def normalize_account(account: dict, snapshot: dict, *, now: float | None = None
         if "short" in parsed:
             percent, reset = parsed["short"]
             row.update(fiveh_pct=percent, fiveh_text=f"{percent:g}%", fiveh_reset=_when(reset))
-        notes = ["Kimi 官方 API" if account["platform"] == "kimi" else "Sub2API",
+        notes = [{"kimi": "Kimi 官方 API", "minimax": "MiniMax 官方 API"}.get(account["platform"], "Sub2API"),
                  "数据 " + _when(captured)]
         plan = data.get("plan_type")
         if plan in {"free", "plus", "pro", "prolite", "promax", "team", "business", "enterprise"}:

@@ -7,6 +7,7 @@ the helper never implements credential refresh, model-generation, or reset calls
 """
 
 import base64
+import datetime as dt
 import hashlib
 import hmac
 import json
@@ -32,6 +33,11 @@ OPENAI_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 # Kimi 额度直接向官方接口读取：Sub2API 只保管账号凭据，不再做额度口径转换。
 KIMI_USAGES_HOST = "https://api.kimi.com"
 KIMI_USAGES_PATH = "/coding/v1/usages"
+# MiniMax 同样直连官方额度接口，只允许官方域名，路径固定。
+MINIMAX_REMAINS_PATH = "/api/openplatform/coding_plan/remains"
+MINIMAX_ALLOWED_HOSTS = {
+    "api.minimaxi.com", "api.minimax.io", "www.minimax.cn", "www.minimax.io",
+}
 
 _JWT_SECRET_SQL = (
     "SELECT json_build_object('value', value) "
@@ -141,7 +147,8 @@ def route_for(account_id, platform):
         # Kimi 走官方额度接口，路径在拿到账号凭据后拼装。
         return KIMI_USAGES_HOST + KIMI_USAGES_PATH
     if platform == "minimax":
-        return f"{SUB2API_BASE_URL}/api/v1/admin/cn-providers/accounts/{account_id}/quota"
+        # MiniMax 走官方额度接口，主机在拿到账号 base_url 后确定。
+        return MINIMAX_REMAINS_PATH
     raise ValueError("invalid_input")
 
 
@@ -160,6 +167,31 @@ def _kimi_credential(account_id, sql_runner):
     if not isinstance(api_key, str) or not api_key.strip():
         raise ValueError("missing_credential")
     return api_key
+
+
+def _minimax_credential(account_id, sql_runner):
+    """Load the MiniMax account credential and the official host it belongs to."""
+    query = (
+        "SELECT json_build_object('api_key', credentials->>'api_key', "
+        "'base_url', credentials->>'base_url') "
+        f"FROM accounts WHERE id={account_id} AND platform='minimax' "
+        "AND deleted_at IS NULL LIMIT 1;"
+    )
+    rows = sql_runner(query)
+    if not rows or not isinstance(rows[0], dict):
+        raise ValueError("missing_credential")
+    credential = rows[0]
+    api_key = credential.get("api_key")
+    base_url = credential.get("base_url")
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise ValueError("missing_credential")
+    if not isinstance(base_url, str) or not base_url.strip():
+        raise ValueError("missing_credential")
+    base = base_url.strip().rstrip("/")
+    host = base.split("//", 1)[-1].split("/", 1)[0].lower()
+    if host not in MINIMAX_ALLOWED_HOSTS or not base.lower().startswith("https://"):
+        raise ValueError("unsupported_host")
+    return api_key, base
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -336,6 +368,53 @@ def _kimi_payload(payload, captured_at):
     return result
 
 
+def _minimax_payload(payload, captured_at):
+    """Project the official MiniMax usage payload onto the collector's window contract.
+
+    The response lists one entry per model pool; ``video`` is a separate pool and
+    is skipped, ``general`` carries the coding plan windows. Since 2026-06-01 the
+    count fields are always zero, so the remaining percentages are the only signal.
+    """
+    if not isinstance(payload, dict):
+        return None
+    response = payload.get("base_resp")
+    if isinstance(response, dict) and response.get("status_code") not in (0, None):
+        return None
+    remains = payload.get("model_remains")
+    if not isinstance(remains, list):
+        return None
+    entry = None
+    for item in remains:
+        if isinstance(item, dict) and item.get("model_name") == "general":
+            entry = item
+            break
+    if entry is None:
+        return None
+
+    def tier(percent_key, end_key, window):
+        percent = entry.get(percent_key)
+        end_time = entry.get(end_key)
+        if isinstance(percent, bool) or not isinstance(percent, (int, float)):
+            return None
+        if not math.isfinite(float(percent)) or not 0 <= float(percent) <= 100:
+            return None
+        if isinstance(end_time, bool) or not isinstance(end_time, int):
+            return None
+        reset = dt.datetime.fromtimestamp(end_time / 1000, dt.timezone.utc)
+        return {"window": window, "used_percent": round(100 - float(percent), 1),
+                "reset_at": reset.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+    tiers = []
+    for tier_item in (tier("current_interval_remaining_percent", "end_time", "5h"),
+                      tier("current_weekly_remaining_percent", "weekly_end_time", "weekly")):
+        if tier_item is not None:
+            tiers.append(tier_item)
+    if not tiers:
+        return None
+    return {"provider": "minimax", "source": "coding_plan", "success": True,
+            "credential_valid": True, "tiers": tiers, "fetched_at": int(captured_at)}
+
+
 def _lookup_accounts(accounts, sql_runner):
     ids = ",".join(str(account["id"]) for account in accounts)
     query = (
@@ -396,6 +475,23 @@ def _request_headers(account, admin_token, sql_runner):
 
 def _fetch_account(account, admin_token, sql_runner, http_reader, captured_at):
     try:
+        if account["platform"] == "minimax":
+            api_key, host = _minimax_credential(account["id"], sql_runner)
+            status, body = http_reader(
+                host + route_for(account["id"], "minimax"),
+                {"Authorization": "Bearer " + api_key, "Accept": "application/json"},
+            )
+            if type(status) is not int:
+                raise RequestFailure("request_failed")
+            payload = _minimax_payload(body, captured_at)
+            if payload is None:
+                return _error_result(account, "no_quota_windows", status)
+            return {
+                "id": account["id"],
+                "platform": account["platform"],
+                "http_status": status,
+                "data": filter_payload("minimax", payload, captured_at),
+            }
         if account["platform"] == "kimi":
             api_key = _kimi_credential(account["id"], sql_runner)
             status, body = http_reader(
@@ -440,7 +536,7 @@ def _fetch_account(account, admin_token, sql_runner, http_reader, captured_at):
         return _error_result(account, error.code, error.http_status)
     except ValueError as error:
         code = str(error)
-        if code not in {"missing_credential", "admin_auth_unavailable"}:
+        if code not in {"missing_credential", "admin_auth_unavailable", "unsupported_host"}:
             code = "database_error"
         return _error_result(account, code)
     except Exception:
@@ -475,7 +571,7 @@ def collect(argument, *, sql_runner=sql, http_reader=read_json, now=time.time):
             valid_accounts.append(account)
 
     admin_accounts = [account for account in valid_accounts
-                      if account["platform"] not in ("openai", "kimi")]
+                      if account["platform"] not in ("openai", "kimi", "minimax")]
     admin_token = None
     if admin_accounts:
         try:

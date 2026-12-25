@@ -91,7 +91,7 @@ class RouteAndPayloadTests(unittest.TestCase):
         )
         self.assertEqual(
             remote.route_for(9, "minimax"),
-            "http://127.0.0.1:8080/api/v1/admin/cn-providers/accounts/9/quota",
+            remote.MINIMAX_REMAINS_PATH,
         )
         self.assertEqual(
             remote.route_for(6, "openai"),
@@ -234,6 +234,105 @@ class KimiDirectPayloadTests(unittest.TestCase):
         self.assertEqual(windows["monthly"]["used_percent"], 62.6)
 
 
+class MiniMaxDirectPayloadTests(unittest.TestCase):
+    """MiniMax 额度改为直连官方接口：5 小时窗与周窗都来自官方用量接口。"""
+
+    PAYLOAD = {
+        "base_resp": {"status_code": 0, "status_msg": "success"},
+        "model_remains": [
+            {
+                "model_name": "general",
+                "start_time": 1798146000000,
+                "end_time": 1798164000000,
+                "current_interval_status": 1,
+                "current_interval_remaining_percent": 90,
+                "current_weekly_status": 3,
+                "current_weekly_remaining_percent": 100,
+                "weekly_start_time": 1797782400000,
+                "weekly_end_time": 1798387200000,
+                "current_interval_total_count": 0,
+                "current_interval_usage_count": 0,
+            },
+            {
+                "model_name": "video",
+                "start_time": 1798128000000,
+                "end_time": 1798214400000,
+                "current_interval_remaining_percent": 100,
+                "current_weekly_remaining_percent": 100,
+                "weekly_end_time": 1798387200000,
+            },
+        ],
+    }
+
+    def test_five_hour_and_weekly_windows_are_returned(self):
+        payload = remote._minimax_payload(self.PAYLOAD, 1_900_000_000)
+        windows = {tier["window"]: tier for tier in payload["tiers"]}
+        self.assertEqual(set(windows), {"5h", "weekly"})
+        self.assertEqual(windows["5h"]["used_percent"], 10)
+        self.assertEqual(windows["weekly"]["used_percent"], 0)
+        self.assertEqual(windows["5h"]["reset_at"], "2026-12-25T02:00:00Z")
+        self.assertEqual(windows["weekly"]["reset_at"], "2026-12-27T16:00:00Z")
+
+    def test_video_pool_is_not_mixed_into_the_coding_plan(self):
+        payload = remote._minimax_payload(self.PAYLOAD, 1_900_000_000)
+        self.assertEqual(len(payload["tiers"]), 2)
+
+    def test_missing_general_entry_or_error_status_is_rejected(self):
+        without_general = {"base_resp": {"status_code": 0},
+                           "model_remains": [self.PAYLOAD["model_remains"][1]]}
+        failed = {"base_resp": {"status_code": 1004, "status_msg": "cookie is missing"}}
+        for payload in (None, {}, without_general, failed,
+                        {"base_resp": {"status_code": 0}, "model_remains": []}):
+            with self.subTest(payload=payload):
+                self.assertIsNone(remote._minimax_payload(payload, 1_900_000_000))
+
+    def test_minimax_account_is_read_without_admin_token(self):
+        seen = {}
+
+        def fake_sql(query):
+            if "FROM accounts WHERE id IN" in query:
+                return [{"id": 5, "platform": "minimax"}]
+            if "FROM accounts WHERE id=" in query:
+                return [{"api_key": "minimax-account-key",
+                         "base_url": "https://api.minimaxi.com/v1"}]
+            return []
+
+        def fake_http(url, headers):
+            seen["url"] = url
+            seen["authorization"] = headers["Authorization"]
+            return 200, self.PAYLOAD
+
+        result = remote.collect(
+            encoded_request([{"id": 5, "platform": "minimax"}]),
+            sql_runner=fake_sql,
+            http_reader=fake_http,
+            now=lambda: 1_900_000_000,
+        )
+        account = result["accounts"][0]
+        self.assertEqual(account["http_status"], 200)
+        self.assertEqual(seen["url"], "https://api.minimaxi.com/v1" + remote.MINIMAX_REMAINS_PATH)
+        self.assertEqual(seen["authorization"], "Bearer minimax-account-key")
+        windows = {tier["window"]: tier for tier in account["data"]["tiers"]}
+        self.assertEqual(windows["weekly"]["used_percent"], 0)
+
+    def test_non_official_host_is_refused(self):
+        def fake_sql(query):
+            if "FROM accounts WHERE id IN" in query:
+                return [{"id": 5, "platform": "minimax"}]
+            if "FROM accounts WHERE id=" in query:
+                return [{"api_key": "minimax-account-key",
+                         "base_url": "https://relay.example.invalid/v1"}]
+            return []
+
+        result = remote.collect(
+            encoded_request([{"id": 5, "platform": "minimax"}]),
+            sql_runner=fake_sql,
+            http_reader=lambda url, headers: self.fail("不应发起请求"),
+            now=lambda: 1_900_000_000,
+        )
+        self.assertEqual(result["accounts"][0]["error"], "unsupported_host")
+
+
 class CollectionSafetyTests(unittest.TestCase):
     def test_platform_mismatch_skips_provider_request(self):
         calls = []
@@ -280,16 +379,15 @@ class CollectionSafetyTests(unittest.TestCase):
         def fake_sql(query):
             if "FROM accounts WHERE id IN" in query:
                 return [{"id": 5, "platform": "minimax"}]
-            if "FROM security_secrets" in query:
-                return [{"value": "test-secret"}]
-            if "FROM users" in query:
-                return [{"id": 42, "email": "admin@example.invalid", "password_hash": "hash"}]
+            if "FROM accounts WHERE id=" in query:
+                return [{"api_key": "minimax-account-key",
+                         "base_url": "https://api.minimaxi.com/v1"}]
             raise AssertionError("unexpected SQL query")
 
         result = remote.collect(
             encoded_request([{"id": 5, "platform": "minimax"}]),
             sql_runner=fake_sql,
-            http_reader=lambda *_: (200, {"code": 0, "data": {"success": True, "tiers": []}}),
+            http_reader=lambda *_: (200, {"base_resp": {"status_code": 0}, "model_remains": []}),
             now=lambda: 1_900_000_001,
         )
 

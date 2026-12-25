@@ -44,7 +44,7 @@ flowchart LR
 |---|---|---:|---|
 | Kimi for Coding | 直连官方 `coding/v1/usages`：本机 Kimi Code Bar / Kimi Code 凭据优先，其余账号用 Sub2API 保存的凭据在服务器侧查询 | 否 | 只有月额度与 5h 窗口；过期令牌跳过，不刷新凭据 |
 | Codex（OpenAI 多账号） | 在服务器读取 Sub2API 当前凭据，GET 官方用量 | 否 | 不调用会触发模型探针或自动重置的管理路径 |
-| MiniMax | Sub2API CN 额度接口 | 否 | 只取本次返回的窗口，缺少周窗口时不补 0% |
+| MiniMax | 直连官方 `coding_plan/remains`（用 Sub2API 保存的官方 Key，主机限定官方域名） | 否 | 只取 `general` 额度池；缺少周窗口时不补 0% |
 | Antigravity | 本机 Antigravity Manager 账号文件（`am refresh` 只读刷新），管理器不可用时回落到 `agy --print "/usage" --output-format json` | 否 | 同一个本机登录用户；按管理器／CLI 返回的模型组显示 |
 
 具体权限、私有配置与只读查询边界见 [Sub2API 额度接入](sub2api-quota.md)。
@@ -65,7 +65,7 @@ Antigravity 不再经过 Sub2API，也不驱动终端界面。采集器只接受
 
 ### 短时窗口
 
-- Codex、Kimi、MiniMax、Antigravity 等来源可显示 5 小时窗。
+- Codex、Kimi、MiniMax、Antigravity 等来源可显示 5 小时窗。MiniMax 的 5 小时窗与周窗由官方 `general` 额度池给出。
 - 短时窗口不计入“每日消耗”，否则会把同一使用行为重复计算。
 - Kimi 没有周窗口了，月额度离重置还远时，5 小时窗快刷新会提示“抓紧用”，用掉当前窗口的剩余额度。
 - 主额度已用完（剩余 ≤ 3%）时，短时窗口的剩余同样无法使用，不提示“抓紧用”，卡片改显示“已用完”。
@@ -96,6 +96,7 @@ ChatGPT 预存余额与非 AI 服务（如 `ikuuu`）到期信息从私有财务
 - Mac 关机期间不会运行；当前 `RunAtLoad=false`，开机登录后等待下一个计划时间。
 - 没有网络时 launchd 仍会启动，但联网数据源或 GitHub 推送可能失败；下一个有网的计划任务会再次尝试，并推送本地尚未同步的提交。
 - 只有三个公开 HTML 页面会进入自动快照提交；发布器不会顺带提交用户已经暂存的其他文件。
+- 推送先用 HTTPS。遇到网络超时、TLS 握手中断等临时错误，第二次使用同一仓库的 `ssh.github.com:443`，备用连接失败时最后再试 HTTPS。每次最多 60 秒，重试间隔 2 秒，期间不重复采集或提交。SSH 只为本次命令指定连接参数，严格核对本机已信任的 `github.com` 主机密钥。
 
 ## 7. 隐私与安全边界
 
@@ -116,7 +117,7 @@ ChatGPT 预存余额与非 AI 服务（如 `ikuuu`）到期信息从私有财务
 | Antigravity CLI 不可用 | 未安装时跳过。查询失败时标为异常，有本机额度组的成功快照时标为缓存；不读取旧 Sub2API 分模型数据 |
 | Manager 账号缺少 `quota_groups` | 保留该账号并生成明确异常行，不根据扁平 `models` 猜测周窗；存在最近成功快照时降级为缓存，无缓存时由发布健康门槛处理，不再静默漏账号 |
 | 页面动态文本含 HTML | 输出前转义，避免注入公开页面 |
-| GitHub 推送失败 | 保留本地提交，等待后续计划任务再次推送 |
+| GitHub 推送失败 | 仓库明确拒绝写入或分支冲突时停止。记录每次尝试的时间、连接方式与 Git 报错，保留本地提交供后续计划任务补发 |
 
 ## 9. 测试与验收
 

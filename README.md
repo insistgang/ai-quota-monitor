@@ -28,7 +28,7 @@ AI 编程账号的额度散在各个客户端和网页里：有的只显示 5 �
 
 AI Quota Monitor 把这些数字收成一张表和三个网页：一条命令汇总多个账号的**总额度（Kimi 为月额度，其余为周额度）、5 小时短时窗口和重置时间**，同时产出终端表格、本地卡片式仪表盘和三个公开静态页。
 
-Codex、MiniMax 经 SSH 在 Sub2API 服务器内查询；Kimi 直接读 Kimi 官方额度接口（本机 Kimi Code Bar / Kimi Code 凭据优先，其余账号用 Sub2API 保存的凭据在服务器侧查询），Kimi 现在只有月额度和 5 小时窗，没有周额度。Antigravity 读取本机 Antigravity Manager 的账号文件：覆盖管理器接管的全部 Google 账号，每个账号展示 Gemini 共享池的周窗和 5 小时窗（同一账号的 Claude / GPT-OSS 共享池仍可读到，但自 2026-11-29 起不再上页）。两种采集方式都不发送模型任务、不触发额度重置。
+Codex 经 SSH 在 Sub2API 服务器内查询；Kimi 与 MiniMax 直接读各自的官方额度接口（Kimi 以本机 Kimi Code Bar / Kimi Code 凭据优先，MiniMax 用 Sub2API 保存的官方 Key 在服务器侧查询），Kimi 现在只有月额度和 5 小时窗，没有周额度。Antigravity 读取本机 Antigravity Manager 的账号文件：覆盖管理器接管的全部 Google 账号，每个账号展示 Gemini 共享池的周窗和 5 小时窗（同一账号的 Claude / GPT-OSS 共享池仍可读到，但自 2026-11-29 起不再上页）。两种采集方式都不发送模型任务、不触发额度重置。
 
 **📊 线上快照（每天 9:30–23:30 每小时更新）**：https://insistgang.top/ai-quota-monitor/
 
@@ -145,11 +145,11 @@ python3 quota_report.py --serve    # local server mode: http://127.0.0.1:8788 wi
 |---|---|
 | Kimi for Coding（双账号） | 直连 Kimi 官方额度接口 `coding/v1/usages`：本机 Kimi Code Bar / Kimi Code 已登录凭据优先，其余账号用 Sub2API 保存的凭据在服务器侧查询；读取月额度与 5h 窗口，官方遗留的 7 天窗口已不再上报 |
 | Codex（OpenAI 账号） | 在服务器内使用 Sub2API 当前凭据 GET 官方用量；按实际窗口时长区分 5h／7 天，Pro 套餐只有周窗时明确标注无 5h 限流 |
-| MiniMax | Sub2API CN 账号额度接口；只显示上游本次实际返回的 5h／周窗口 |
+| MiniMax | 直连 MiniMax 官方额度接口 `coding_plan/remains`（用 Sub2API 保存的官方 Key）；取 5h 与周窗口，`general` 之外的 video 额度池不计入 |
 | Antigravity（Gemini） | 本机 Antigravity Manager 的账号文件，按账号显示实际返回的周窗、5 小时窗及重置时间；管理器数据缺失时回落到已登录 CLI，账号缺少 `quota_groups` 时显式报错并走缓存，不静默漏账号 |
 | 非 AI 服务（如 ikuuu） | 从私有财务记录读取到期日期并纳入订阅页与概览紧急提醒 |
 
-当前快照覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1，其中 Kimi 的额度改为直连官方接口）及 Antigravity Manager 接管的 3 个 Google 账号的 Gemini 共享池，共 9 张卡。同一账号的 Claude / GPT-OSS 共享池仍会被采集，但由展示层统一隐藏，历史记录也不再出现。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
+当前快照覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1，其中 Kimi 与 MiniMax 的额度改为直连官方接口）及 Antigravity Manager 接管的 3 个 Google 账号的 Gemini 共享池，共 9 张卡。同一账号的 Claude / GPT-OSS 共享池仍会被采集，但由展示层统一隐藏，历史记录也不再出现。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
 
 ## 定时自动跑（macOS launchd）
 
@@ -171,7 +171,7 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 
 ## 隐私与安全
 
-- Sub2API 查询在服务器内完成；Antigravity 只读取 Antigravity Manager 的账号额度文件和 `am refresh` 的只读刷新结果，不读取或复制 OAuth 凭据（`am list --json` 会带 token，程序不调用）
+- Sub2API 查询在服务器内完成；Kimi 与 MiniMax 的官方 Key 只在服务器侧使用，Kimi 的本机凭据按原样读取、不刷新也不写回；Antigravity 只读取 Antigravity Manager 的账号额度文件和 `am refresh` 的只读刷新结果，不读取或复制 OAuth 凭据（`am list --json` 会带 token，程序不调用）
 - 不打印或缓存 key、token、管理员密码摘要；服务器内短期认证只存在于采集进程内存，SSH 只带回允许的额度字段
 - 本地静态看板、实时服务和公开网页均默认打码邮箱（如 `f***@163.com`），公开页额外应用 `finance.json` 的 `public_replacements` 剔除实名、银行与私有账号昵称；本地底账保留原始账号标识用于连续统计
 - `quota-log.csv`、`quota-dashboard.html` 含你的用量数据，已在 `.gitignore` 排除，不会误传
@@ -182,7 +182,8 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 - 5 小时短窗不计入“每日消耗”，否则同一使用行为会被重复计算
 - 周额度已用完（剩余 ≤ 3%）时不再提示“抓紧用”，卡片改显示“已用完”
 - 采集失败时保留最后一份有效快照并标明失败原因，不伪装实时，也不写成 0%
-- GitHub 推送最多尝试 3 次、每次限时 60 秒；失败保留本地待推送提交，等下一个计划任务补发
+- GitHub 推送先走 HTTPS。遇到连接超时或握手中断，第二次改用 [SSH 443](https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port)，备用连接不可用时最后再试 HTTPS。每次限时 60 秒，失败保留本地提交，等下一个计划任务补发
+- 备用连接复用本机 `github.com` 的 SSH 身份和已信任的主机密钥，不自动接受新密钥。仓库拒绝写入或分支冲突时停止，具体时间、连接方式和 Git 报错见 `launchd.stderr.log`
 
 ## 技术栈与运行环境
 
@@ -219,7 +220,7 @@ ai-quota-monitor/
 │   └── assets/                  # README 用的真实页面截图
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd 计划任务模板
-├── tests/                       # 170 项回归测试
+├── tests/                       # 180 项回归测试
 ├── README.md / README_EN.md     # 中英文说明
 ├── ROADMAP.md                   # 进度与验证记录
 └── LICENSE
@@ -235,7 +236,7 @@ python3 -m py_compile quota_report.py agy_quota.py kimi_quota.py sub2api_quota.p
 bash -n publish.sh scripts/*.sh
 ```
 
-170 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Kimi 官方直连、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
+180 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Kimi 官方直连、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
 
 > 数据源说明最后核对时间：2026-12-24。
 
