@@ -4,12 +4,17 @@
 
 - 通过 SSH 读取 6 个 Sub2API 账号（OpenAI ×3、MiniMax ×1 与 Kimi ×2 的凭据），通过本机 Antigravity Manager 的账号文件读取其接管的 3 个 Google 账号的 Gemini 共享额度池（管理器不可用时回落到已登录 `agy` CLI），私有映射位于 `~/.cache/ai-quota-monitor/sub2api.json`（权限 `0600`）。说明见 [Sub2API 额度接入](docs/sub2api-quota.md)。
 - Kimi 额度自 2026-12-24 起直连官方 `coding/v1/usages`：本机 Kimi Code Bar / Kimi Code CLI 已登录凭据优先（`kimi_quota.py`，过期令牌跳过、不刷新不改写），其余账号用 Sub2API 保存的 Key 在服务器侧查询。Kimi 只有月额度与 5 小时窗，官方遗留的 7 天窗口不再采用；展示层按 `window_kind` 区分「本周额度／本月额度」。
+- MiniMax 额度自 2026-12-25 起直连官方 `coding_plan/remains`（用 Sub2API 保存的官方 Key，主机限定官方域名），取 `general` 额度池的 5 小时窗与周窗，`video` 额度池不计入；不再经过 Sub2API 的账号额度接口。
 - Antigravity 的 Claude / GPT-OSS 共享池仍在 `collect_manager` 中读取，但由展示层 `_quota_hidden` 统一隐藏（卡片、每日消耗与历史同步过滤），自 2026-11-29 起不在公开页出现。
 - 旧本机采集器（豆包 Chrome DOM、Grok、本机 CLI 采集及 `QUOTA_SOURCE=local` 分支）已全部移除；历史底账中停用/隐藏账号通过展示层过滤保留历史隔离。
 - 财务盘点与公开脱敏映射统一由 `~/.cache/ai-quota-monitor/finance.json`（权限 `0600`）驱动：公开页面（概览、每日消耗、订阅账单）对邮箱、实名、银行名与私有账号标识全量脱敏，源码不含硬编码昵称。
 - 订阅账单页卡片与近期到期 KPI 已纳入非 AI 服务续费监测（如 `ikuuu` 到期提醒）。
 
 ## 最近完成
+
+- 2026-12-25 10:00 MiniMax 额度改为直连官方用量接口并发布：绕道 Sub2API 账号额度接口只能拿到 5h 窗，周窗缺失、看板显示「上游未提供总额度窗口」。服务器侧脚本改为读 Sub2API 保存的官方 Key 直连 `https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains`（主机只允许官方域名、路径固定、不再需要管理员 JWT），取 `model_name=general` 的编码套餐条目（`video` 为独立额度池不计入），用 `current_interval_remaining_percent` 与 `current_weekly_remaining_percent` 还原 5 小时窗与周窗（`current_interval_*_count` 自 2026-06-01 起恒为 0）。看板 MiniMax 卡片由「只有 5h 窗」变为「周额度 0%、重置 12-28 00:00 + 5h 限流窗 16%、重置 12-25 10:00」，备注标注「MiniMax 官方 API」。功能提交 `b96ca8b`，发布提交 `17b07d0`，Pages 构建 `built`，回归测试 185 项通过。
+
+- 2026-12-25 09:50 发布推送增加 SSH 443 回落通道：github.com 的 HTTPS 在本机会间歇性 `SSL_ERROR_SYSCALL`，`publish_runtime.py` 的推送改为 HTTPS → SSH 443 → HTTPS 依次尝试，SSH 走 `ssh.github.com:443` 并沿用既有主机指纹与密钥、不改 `~/.ssh`；认证失败、权限不足、仓库不存在等确定性错误不重试直接报错，每次尝试打印传输方式与上游 stderr。提交 `1f1daac`。
 
 - 2026-12-24 22:10 Kimi 额度口径重构并发布：Kimi for Coding 已取消周额度，官方只保留月额度与 5 小时窗，原 Sub2API 账号额度接口仍返回那个一直没用满的遗留 7 天窗口。新增 `kimi_quota.py` 用本机 Kimi Code Bar / Kimi Code 凭据直连官方接口，服务器侧脚本对 kimi 平台改为读 Sub2API 保存的 Key 后直连同一接口（不再需要管理员 JWT）；行结构新增 `window_kind`，终端、卡片、KPI、提醒与每日消耗页按主窗口类型显示「本周额度／本月额度」，月额度重置跨年带年份；底账新增 `window_kind` 列，周窗与月窗分开统计，口径切换当天不产生假消耗。提醒口径随之调整：Kimi 没有周窗后，月额度离重置还远时 5 小时窗快刷新会提示抓紧用。代码提交 `03a0559`，发布提交 `2bf8763`，Pages 构建 `built`。回归测试 175 项通过。
 
@@ -59,6 +64,8 @@
 - 2026-11-15 06:23 重拍 README 三张页面截图：由 1280×900 视口截图改为整页截图，额度概览从缺 6 张卡片变为完整页面（含 KPI 条、快刷新提醒、9 张卡片与最近两日消耗），每日消耗与订阅账单同样改为整页；为符合公众号图片不超过 2000px 的约束，概览缩放为 1421×2000、订阅账单 1145×2000、每日消耗保持 1440×1799，均为 82 质量 JPEG。
 
 ## 最近验证
+
+- 2026-12-25 10:03 `python3 -B -m unittest discover -s tests`：185 项通过；`py_compile`（含 `kimi_quota.py`）、`bash -n`、`git diff --check` 均通过。真实采集确认 9 行全部新鲜：MiniMax 走官方 `coding_plan/remains`（周额度 0%、重置 12-28 00:00，5h 窗 16%、重置 12-25 10:00，备注「MiniMax 官方 API」），Kimi 两账号仍为月额度（本人 63.9%／月重置 2027-01-02 01:18，Andy 15.7%／月重置 2027-01-17 15:17）。GitHub API 核对远端 `main` 为 `17b07d0`，`pages/builds/latest` 为同一 commit 且状态 `built`；`curl` 抓取线上三页与 `docs/` 产物 SHA-256 逐一一致，线上概览快照时间为 2026-12-25 09:59，MiniMax 卡片显示「本周额度（周窗口）」与 5h 限流窗两个窗口。
 
 - 2026-12-24 22:11 `python3 -B -m unittest discover -s tests`：175 项通过；`py_compile`（含 `kimi_quota.py`）、`bash -n`、`git diff --check` 均通过。真实采集确认 9 行全部新鲜：Kimi 本人账号走本机 Kimi Code Bar 凭据（本月已用 63.1%、月重置 2027-01-02 01:18），Kimi 副账号走服务器侧直连（本月已用 15.7%、月重置 2027-01-17 15:17），官方遗留周窗未被采用。GitHub API 核对远端 `main` 为 `2bf8763`，`pages/builds/latest` 为同一 commit 且状态 `built`；`curl` 抓取线上三页与 `docs/` 产物 SHA-256 逐一一致，线上概览快照时间为 2026-12-24 22:10，页面含 2 张「本月额度（月窗口）」卡片，线上每日消耗页未出现口径切换造成的假消耗。
 
