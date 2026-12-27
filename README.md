@@ -2,91 +2,59 @@
   简体中文 · <a href="./README_EN.md">English</a>
 </p>
 
-<!-- README_SYNC: source=working-tree; updated=2026-12-07 -->
+<!-- README_SYNC: source=working-tree; updated=2026-12-28 -->
 
-<div align="center">
+# AI Quota Monitor
 
-# 🤖 AI Quota Monitor
+[直接试用](https://insistgang.top/ai-quota-monitor/demo.html) · [额度概览](https://insistgang.top/ai-quota-monitor/) · [每日消耗](https://insistgang.top/ai-quota-monitor/history.html) · [订阅账单](https://insistgang.top/ai-quota-monitor/subscriptions.html) · [设计说明](docs/project-design.md)
 
-### 把散在多个 AI 账号里的额度窗口，收进一张每小时更新的看板
+在一个看板里查看多个 AI 账号的主额度、5 小时窗口和重置时间。Kimi 按月显示，其他已接入来源按周显示。各窗口独立计算，可以看到哪个账号还有余量、哪个已经限流、哪些数据需要核实。
 
-[![GitHub Stars](https://img.shields.io/github/stars/insistgang/ai-quota-monitor?style=for-the-badge&logo=github&label=Stars&color=f5b301)](https://github.com/insistgang/ai-quota-monitor/stargazers)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](#技术栈与运行环境)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![Issues](https://img.shields.io/github/issues/insistgang/ai-quota-monitor?style=for-the-badge)](https://github.com/insistgang/ai-quota-monitor/issues)
-[![Last Commit](https://img.shields.io/github/last-commit/insistgang/ai-quota-monitor?style=for-the-badge)](https://github.com/insistgang/ai-quota-monitor/commits/main)
+[![合成示例，展示账号搜索、窗口余量、异常状态和平台筛选](docs/assets/demo-overview.png)](https://insistgang.top/ai-quota-monitor/demo.html)
 
-**如果它替你少开了三个客户端面板，点个 Star，让更多被额度折磨的人找到它。**
+## 先用示例体验
 
-<img src="./docs/assets/dashboard-overview.jpg" alt="额度概览旧版截图：监控源统计、刷新提醒、额度卡片与最近两日消耗" width="100%" />
+打开[离线演示](https://insistgang.top/ai-quota-monitor/demo.html)即可操作。示例含六个虚构账号、三十天的用量示例和独立账单，无需登录，不读取本机账号、缓存或财务文件。
 
-</div>
-
-## 这是什么
-
-AI 编程账号的额度散在各个客户端和网页里：有的只显示 5 小时窗口，有的只给周额度，有的干脆不告诉你还剩多少。要弄清「该先续哪个、这个月用了多少」，只能一个个切窗口去看。
-
-AI Quota Monitor 把这些数字收成一张表和三个网页：一条命令汇总多个账号的**总额度（Kimi 为月额度，其余为周额度）、5 小时短时窗口和重置时间**，同时产出终端表格、本地卡片式仪表盘和三个公开静态页。
-
-Codex 经 SSH 在 Sub2API 服务器内查询；Kimi 与 MiniMax 直接读各自的官方额度接口（Kimi 以本机 Kimi Code Bar / Kimi Code 凭据优先，MiniMax 用 Sub2API 保存的官方 Key 在服务器侧查询），Kimi 现在只有月额度和 5 小时窗，没有周额度。Antigravity 读取本机 Antigravity Manager 的账号文件：覆盖管理器接管的全部 Google 账号，每个账号展示 Gemini 共享池的周窗和 5 小时窗（同一账号的 Claude / GPT-OSS 共享池仍可读到，但自 2026-11-29 起不再上页）。两种采集方式都不发送模型任务、不触发额度重置。
-
-**📊 线上快照（每天 9:30–23:30 每小时更新）**：https://insistgang.top/ai-quota-monitor/
-
-## 主要功能
-
-- **统一额度口径**：把各供应商不同定义的 5 小时窗、周窗口归一化成同一套字段（周已用百分比、重置时间、可选短时窗口）
-- **一眼看出该管谁**：卡片按总额度剩余从少到多排列；额度见底或 5 小时窗接近耗尽时单独提醒
-- **三种输出**：终端表格、机器可读的 `--json`、本地卡片看板 `--html`
-- **每日消耗底账**：`--log` 追加快照到 `quota-log.csv`，跨周重置也能分段算出真实日均
-- **公开三页**：额度概览、每日消耗、订阅账单，脱敏后发布到 GitHub Pages
-- **订阅账单**：AI 订阅与非 AI 续费（如 `ikuuu`）到期提醒，ChatGPT 预存余额与扣费计划
-- **定时发布**：macOS launchd 每小时跑一次，采集 → 写底账 → 刷新三页 → 推送，全程只有一个入口
-- **失败降级**：某个源读不到时保留上次有效快照并标注原因，不伪装实时，也不写成 0%
-- **隐私隔离**：公开页默认打码邮箱并剔除实名、银行与私有昵称；底账和本地看板留在本机，不进仓库
-
-## 不用它，你要做什么
-
-| 方案 | 你要做什么 | 拿不到什么 |
-| --- | --- | --- |
-| 逐个客户端查 | 每个账号切一次界面 | 跨账号汇总、重置倒计时、连续历史 |
-| 各厂商用量页 | 逐个站点登录 | 中转账号的真实窗口、跨周统计 |
-| Sub2API 后台 | 看中转侧流水 | 窗口口径归一化、每日消耗底账、公开看板 |
-| **AI Quota Monitor** | 一条命令，或每小时自动跑 | — |
-
-## 线上看板
-
-三个页签分别回答三种问题：现在该管哪个账号、这个月烧了多少、还有哪些订阅要到期。
-
-### 额度概览
-
-![额度概览旧版截图：监控源统计、刷新提醒、额度卡片与最近两日消耗](docs/assets/dashboard-overview.jpg)
-
-卡片按总额度剩余从少到多排列，最需要处理的账号靠前。主百分比是供应商实际返回的额度已用（Kimi 为月额度，其余为周额度）；5 小时窗单独显示，不混进主额度。主窗口未知时显示 `—`，不用 0% 假装已知。
-
-### 每日消耗
-
-![每日消耗：最近 7 天的账号用量、范围切换和账号筛选](docs/assets/daily-history.jpg)
-
-普通日按「当天最后一份快照 − 前一天最后一份快照」计算；周重置日把重置前后分段相加；缺快照时不把几天用量全记到恢复当天。
-
-### 订阅账单
-
-![订阅账单整页：月均费用、到期提醒、在用订阅与消费台账](docs/assets/subscriptions.jpg)
-
-AI 订阅之外，也纳入非 AI 服务的续费提醒（如 `ikuuu`）。ChatGPT 预存余额按人工核对日期展示，未来扣款只作为计划，不会自动记成已发生支出。
-
-> 页面顶部时间是页面生成时间，账号卡片上的“数据”时间是该来源的实际快照时间。网页每分钟检查一次新版并原位更新额度卡片，**查看网页不会触发本机采集**。
+| 想了解什么 | 试一下 |
+| --- | --- |
+| 哪个账号还有余量 | 选择 Codex，把排列顺序切到「剩余从高到低」，再搜索 Demo A |
+| 短时限流与用尽有什么不同 | 重置筛选，选择「限流或耗尽」。示例中的 Kimi 本月仍有余量，但 5 小时窗口已满 |
+| 为什么有些日期没数字 | 在「每日消耗」选择一个账号，点灰色柱位检查缺少记录的日期 |
+| 为什么净支出小于实付 | 在「订阅账单」选择 2026-12。示例实付 129 元，回款 19 元，台账净支出 110 元 |
 
 ## 快速开始
 
-首次体验使用 `--demo`：只需 Python 3.10+ 标准库，生成包含正常、短窗耗尽和来源失败状态的合成看板，不读取账号、缓存、底账或财务配置。可用 `--demo /tmp/quota-demo.html` 指定输出；页面明确标注 DEMO，演示数据不写入真实快照。
+只需 Python 3.10 及以上版本和标准库。也可以直接用浏览器打开仓库里的 [docs/demo.html](docs/demo.html)。
 
 ```bash
 git clone https://github.com/insistgang/ai-quota-monitor.git
 cd ai-quota-monitor
-python3 quota_report.py --demo     # offline synthetic data, no credentials
-open quota-demo.html                # open it in a browser
+python3 quota_report.py --demo
+open quota-demo.html
 ```
+
+最后一行是 macOS 命令。其他平台可双击生成的 HTML 文件。`--demo` 可跟输出路径，生成文件在断网时也能使用。下列截图均来自合成示例。
+
+### 每日消耗
+
+[![近七天有消耗的账号数和每日明细](docs/assets/demo-history.png)](https://insistgang.top/ai-quota-monitor/demo.html#history)
+
+7 天和 30 天以底账最新记录日为终点，按自然日排列。查看全部账号时，图上显示当日有正消耗的账号数。选择单个账号后显示主窗口用量变化，单位为百分点。选择某天可查看明细，再点一次恢复全部。
+
+- 同一账号切换计费周期时，周窗和月窗分开查看。无法确认窗口的旧记录单独标注。
+- ↺ 表示跨周期重置，按重置前后分段累计。* 表示缺少连续前值，仅统计当天第一份快照之后的变化。
+- 未列出正消耗的日期可能没有可比记录。图中没有为这些日期补填账号消耗。
+
+### 订阅账单
+
+[![月度实付、回款、净支出与当月台账明细](docs/assets/demo-subscriptions.png)](https://insistgang.top/ai-quota-monitor/demo.html#subscriptions)
+
+固定月均来自订阅记录。月度实付和冲抵只读取页面已有的消费台账，按有日期的人民币金额汇总。零元赠额不会增加支出，外币没有明确人民币实扣金额时单列为未计入。上月缺失或任一月份有未识别金额时不显示差额。年费不会重复拆成月扣，预存和未来扣款计划独立展示。
+
+## 接入真实数据
+
+公开页展示发布时的脱敏快照。页面时间是快照生成时间，每个账号的数据时间以卡片标注为准。打开网页不会触发采集。额度概览会检查新版本并保留当前筛选，历史和账单页提供更新提示。
 
 要在真实环境采集，还需要先配置 Sub2API 私有映射（`~/.cache/ai-quota-monitor/sub2api.json`，权限 `0600`）。配置缺失时程序会直接报错并以退出码 2 结束，不会拿空数据凑一份快照。配置结构与服务器权限要求见 [Sub2API 额度接入](docs/sub2api-quota.md)。
 
@@ -137,7 +105,7 @@ python3 quota_report.py --serve    # local server mode: http://127.0.0.1:8788 wi
 | `QUOTA_RUNTIME_BIN_DIR` | launchd 入口安装目录 | `~/.local/bin` |
 | `QUOTA_PYTHON_BIN` | 使用的 Python 解释器 | `python3` |
 
-财务笔记（Markdown）本身缺失或读不到时，公开页仍会生成，只是没有订阅与账单内容。
+如果已配置的财务笔记缺失或解析不到任何账单，发布会中止，保留上次公开快照。
 
 ## 支持的数据源
 
@@ -178,9 +146,9 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 
 ## 口径与边界
 
-- 主百分比是“本周已用”，剩余量按 `100 - used_pct` 计算；供应商返回的超额数值保留原值，进度条宽度最多 100%
+- 主窗口按周或月显示，剩余比例为 100 减去已用比例，最低显示 0%。有效主窗口的平均剩余按账号等权计算，无法折算成统一可用次数。
 - 5 小时短窗不计入“每日消耗”，否则同一使用行为会被重复计算
-- 周额度已用完（剩余 ≤ 3%）时不再提示“抓紧用”，卡片改显示“已用完”
+- 主窗剩余不超过 20% 或短窗已用达到 80% 时提醒。只有实际用满才标记耗尽。缓存、过期和读取失败归入关注，单独标为数据待核实，不参与平均值。
 - 采集失败时保留最后一份有效快照并标明失败原因，不伪装实时，也不写成 0%
 - GitHub 推送先走 HTTPS。遇到连接超时或握手中断，第二次改用 [SSH 443](https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port)，备用连接不可用时最后再试 HTTPS。每次限时 60 秒，失败保留本地提交，等下一个计划任务补发
 - 备用连接复用本机 `github.com` 的 SSH 身份和已信任的主机密钥，不自动接受新密钥。仓库拒绝写入或分支冲突时停止，具体时间、连接方式和 Git 报错见 `launchd.stderr.log`
@@ -202,6 +170,8 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 ```text
 ai-quota-monitor/
 ├── quota_report.py              # 汇总额度、每日计算、HTML 生成
+├── quota_demo.py                # 离线演示样例
+├── dashboard/                   # 内嵌界面样式与交互脚本
 ├── agy_quota.py                 # 本机 Antigravity 额度（Manager 账号文件 + CLI 回落）
 ├── kimi_quota.py                # 本机 Kimi 官方额度直连（Kimi Code Bar / Kimi Code 凭据）
 ├── sub2api_quota.py             # 私有映射、SSH 读取、窗口校验、账号级重试
@@ -213,14 +183,15 @@ ai-quota-monitor/
 │   └── install-launchd-runtime.sh   # 安装入口脚本并创建日志目录
 ├── docs/
 │   ├── index.html               # 额度概览
+│   ├── demo.html                # 独立离线演示
 │   ├── history.html             # 每日消耗
 │   ├── subscriptions.html       # 订阅账单
 │   ├── project-design.md        # 数据流、计算口径、容错与隐私设计
 │   ├── sub2api-quota.md         # Sub2API 接入、权限边界与配置结构
-│   └── assets/                  # README 用的真实页面截图
+│   └── assets/                  # README 用的合成演示截图
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd 计划任务模板
-├── tests/                       # 180 项回归测试
+├── tests/                       # 项回归测试
 ├── README.md / README_EN.md     # 中英文说明
 ├── ROADMAP.md                   # 进度与验证记录
 └── LICENSE
@@ -232,20 +203,16 @@ ai-quota-monitor/
 
 ```bash
 python3 -B -m unittest discover -s tests -q
+node --test tests/*.test.cjs
+python3 quota_report.py --demo docs/demo.html
 python3 -m py_compile quota_report.py agy_quota.py kimi_quota.py sub2api_quota.py publish_runtime.py scripts/sub2api_quota_snapshot.py
 bash -n publish.sh scripts/*.sh
 ```
 
-180 项测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Kimi 官方直连、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
+本地测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Kimi 官方直连、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
 
 > 数据源说明最后核对时间：2026-12-24。
 
 ## License
 
 [MIT](./LICENSE)。仓库同时保留作者本机的用量数据处理逻辑，公开部分只包含经脱敏的额度、账单与汇总。
-
-## 支持
-
-如果它替你少开过几个客户端面板、或者让“还剩多少额度”这件事不用再靠回忆，给个 Star 就是最直接的反馈。
-
-遇到额度口径不对、某个源读不到、或者想加一个数据源，欢迎开 [Issue](https://github.com/insistgang/ai-quota-monitor/issues) 带上日志片段。

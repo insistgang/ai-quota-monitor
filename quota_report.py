@@ -328,7 +328,7 @@ def _alerts(rows: list[dict]) -> list[dict]:
     now = dt.datetime.now()
     out: list[dict] = []
     for r in rows:
-        if r.get("status") != "ok" or r.get("stale"):
+        if r.get("status") != "ok" or r.get("stale") or r.get("cache_fallback"):
             continue
         if _quota_hidden(r.get("name")):
             continue
@@ -351,7 +351,7 @@ def _alerts(rows: list[dict]) -> list[dict]:
                 hit_main = True
         if hit_main:
             continue
-        # 主额度已用完时，5h 窗剩余同样无法使用，不再提示抓紧用。
+        # 主额度接近耗尽时，不再鼓励使用短时窗口。
         if main_rem is not None and main_rem <= 3:
             continue
         f_rem = _remain_pct(r, "fiveh_pct")
@@ -400,7 +400,7 @@ def _alerts_html(alerts: list[dict]) -> str:
         f"<strong class='alert-rem'>还剩 {a['remain']:.0f}%</strong></span></li>"
         for a in alerts
     )
-    return f"""<div class="alertband"><h3>⚡ 快刷新了，剩余额度抓紧用</h3><ul>{items}</ul></div>"""
+    return f"""<div class="alertband"><h3>即将重置的窗口</h3><ul>{items}</ul></div>"""
 
 
 # ---------- 输出 ----------
@@ -476,17 +476,33 @@ def _provider_meta(raw_name: str) -> tuple[str, str, str]:
     return ("other", "AI 额度", "🤖")
 
 
+def _quota_level(row: dict, alert: bool = False) -> str:
+    """Classify a source once for the status pill, summary and account filters."""
+    remaining = _remain_pct(row, "used_pct")
+    short = row.get("fiveh_pct")
+    if (row.get("status") != "ok" or row.get("stale") or row.get("cache_fallback")
+            or (remaining is None and short is None)):
+        return "unknown"
+    if remaining == 0 or (short is not None and short >= 100):
+        return "limited"
+    if (remaining is not None and remaining <= 20) or (short is not None and short >= 80):
+        return "low"
+    return "soon" if alert else "ok"
+
+
 def _card(r: dict, alert: dict | None = None) -> str:
     name = _html_text(r["name"])
-    pkey, pbadge, picon = _provider_meta(r["name"])
+    level = _quota_level(r, bool(alert))
+    pkey, pbadge, _ = _provider_meta(r["name"])
     if r.get("status") != "ok":
-        return f"""<div class="card" data-provider="{pkey}" data-state="attn"><div class="top"><div class="title-wrap"><span class="pbadge">{picon} {pbadge}</span><span class="name">{name}</span></div>
-<span class="pill bad">异常</span></div><div class="msg">{_html_text(r['status'])}</div></div>"""
+        return f"""<div class="card" data-provider="{pkey}" data-state="attn" data-health="unknown"><div class="top"><div class="title-wrap"><span class="pbadge">{pbadge}</span><span class="name">{name}</span></div>
+<span class="pill stale">数据异常</span></div><div class="msg">{_html_text(r['status'])}</div></div>"""
     rem = _remain_pct(r)
+    has_short = r.get("fiveh_pct") is not None or bool(r.get("fiveh_text"))
     # 没有总额度、只有短时/5h 窗口的模型（如 MiniMax）：主卡片直接展示短时窗口，避免显示空的"已用 未提供"
-    if r.get("used_pct") is None and r.get("fiveh_text"):
+    if r.get("used_pct") is None and has_short:
         pct = r.get("fiveh_pct")
-        pct_txt = _html_text(r["fiveh_text"])
+        pct_txt = _html_text(r.get("fiveh_text") or f"{pct:g}%")
         rem_txt = f"剩 {rem:g}%" if rem is not None else ""
         c = _color(pct)
         window_label = _html_text(r.get("fiveh_label", "5h 窗"))
@@ -498,14 +514,14 @@ def _card(r: dict, alert: dict | None = None) -> str:
                 '<div class="sub-box single-win">'
                 '<div class="sub-head"><span class="sub">♾️ 周期配额模式</span>'
                 '<span class="sub-tag">滚动短窗</span></div>'
-                '<div class="meta">按 5 小时滚动窗口独立计量，不设额外总额度上限</div></div>'
+                '<div class="meta">未提供主窗口数据，仅展示已知的短时额度。</div></div>'
             )
     else:
         pct = r.get("used_pct")
         pct_txt = f"{pct:g}%" if pct is not None else "—"
         rem_txt = f"剩 {rem:g}%" if rem is not None else ""
         c = _color(pct)
-        win_tag_label = "📅 本月额度（月窗口）" if _window_kind(r) == "month" else "📅 本周额度（周窗口）"
+        win_tag_label = "本月额度（月窗口）" if _window_kind(r) == "month" else "本周额度（周窗口）"
         reset_txt = _html_text(r.get("reset", "?"))
         # 大号百分比已展示用量，meta 行不再重复，只留重置时间；无主额度时才退回用量文案。
         meta_line = (
@@ -514,7 +530,7 @@ def _card(r: dict, alert: dict | None = None) -> str:
             else f"{_window_period(r)}已用 {_html_text(r.get('used_text', '?'))} · 重置 {reset_txt}"
         )
         fiveh = ""
-        if r.get("fiveh_text"):
+        if has_short:
             fp = r.get("fiveh_pct")
             fc = _color(fp)
             f_rem = _remain_pct(r, "fiveh_pct")
@@ -543,47 +559,26 @@ def _card(r: dict, alert: dict | None = None) -> str:
                 '<div class="meta">只受 7 天周额度约束，无 5 小时短时窗口限制</div></div>'
             )
         elif r.get("source") not in agy_quota.SOURCES:
-            if _window_kind(r) == "month":
-                fiveh = (
-                    '<div class="sub-box single-win">'
-                    '<div class="sub-head"><span class="sub">♾️ 独立月配额池</span>'
-                    '<span class="sub-tag">仅月窗口</span></div>'
-                    '<div class="meta">直接按月度额度扣减，无 5 小时短时窗口限制</div></div>'
-                )
-            else:
-                fiveh = (
-                    '<div class="sub-box single-win">'
-                    '<div class="sub-head"><span class="sub">♾️ 独立周配额池</span>'
-                    '<span class="sub-tag">仅周窗口</span></div>'
-                    '<div class="meta">直接按 7 天周额度扣减，无 5 小时短时窗口限制</div></div>'
-                )
+            fiveh = (
+                '<div class="sub-box single-win">'
+                '<div class="sub">5h 窗口未提供</div>'
+                '<div class="meta">当前快照无法判断短时额度。</div></div>'
+            )
     note = f"<div class='meta dim'>{_html_text(r['note'])}</div>" if r.get("note") else ""
     urgent = " urgent" if alert else ""
-    weekly_rem = _remain_pct(r, "used_pct")
-    fp_val = r.get("fiveh_pct")
-    if r.get("cache_fallback"):
-        pill = "<span class='pill stale'>使用缓存</span>"
-    elif r.get("stale"):
-        pill = "<span class='pill stale'>快照过期</span>"
+    if level == "unknown":
+        label = "使用缓存" if r.get("cache_fallback") else "快照过期" if r.get("stale") else "数据缺失"
+        pill = f"<span class='pill stale'>{label}</span>"
+    elif level == "limited":
+        label = "已用完" if _remain_pct(r, "used_pct") == 0 else "5h 已满"
+        pill = f"<span class='pill bad'>{label}</span>"
+    elif level == "low":
+        label = "5h 余量低" if (r.get("fiveh_pct") or 0) >= 80 else "余量低"
+        pill = f"<span class='pill warn'>{label}</span>"
     else:
-        if weekly_rem is not None and weekly_rem <= 3:
-            pill = "<span class='pill bad'>已用完</span>"
-        elif fp_val is not None and fp_val >= 100:
-            pill = "<span class='pill bad'>5h 已满</span>"
-        else:
-            pill = "<span class='pill warn'>抓紧用</span>" if alert else "<span class='pill ok'>正常</span>"
-    card_state = (
-        "attn"
-        if (
-            alert
-            or r.get("stale")
-            or r.get("cache_fallback")
-            or (weekly_rem is not None and weekly_rem <= 20)
-            or (fp_val is not None and fp_val >= 80)
-        )
-        else "ok"
-    )
-    return f"""<div class="card{urgent}" data-provider="{pkey}" data-state="{card_state}"><div class="top"><div class="title-wrap"><span class="pbadge">{picon} {pbadge}</span><span class="name">{name}</span></div>
+        pill = "<span class='pill warn'>临近重置</span>" if alert else "<span class='pill ok'>正常</span>"
+    card_state = "ok" if level == "ok" else "attn"
+    return f"""<div class="card{urgent}" data-provider="{pkey}" data-state="{card_state}" data-health="{level}"><div class="top"><div class="title-wrap"><span class="pbadge">{pbadge}</span><span class="name">{name}</span></div>
 {pill}</div>
 <div class="win-label">{win_tag_label}</div>
 <div class="stat-row"><div class="pct" style="color:{c}">{pct_txt}</div>
@@ -598,40 +593,23 @@ def _summary_strip_html(rows: list[dict], alerts: list[dict]) -> str:
         return ""
     total = len(rows)
     alert_names = {a["name"] for a in alerts}
-    exhausted = 0
-    warn_count = 0
-    healthy = 0
-    rem_vals: list[float] = []
-    dual_count = 0
-    for r in rows:
-        if r.get("fiveh_text") and r.get("used_pct") is not None:
-            dual_count += 1
-        if r.get("status") != "ok":
-            exhausted += 1
-            continue
-        weekly_rem = _remain_pct(r, "used_pct")
-        if weekly_rem is not None:
-            rem_vals.append(weekly_rem)
-        fp = r.get("fiveh_pct")
-        if (weekly_rem is not None and weekly_rem <= 3) or (fp is not None and fp >= 100):
-            exhausted += 1
-        elif (
-            r.get("name") in alert_names
-            or (weekly_rem is not None and weekly_rem <= 20)
-            or (weekly_rem is None and fp is not None and fp >= 80)
-            or r.get("stale")
-        ):
-            warn_count += 1
-        else:
-            healthy += 1
+    levels = [_quota_level(row, row.get("name") in alert_names) for row in rows]
+    exhausted = levels.count("limited")
+    healthy = levels.count("ok")
+    unknown = levels.count("unknown")
+    warn_count = total - exhausted - healthy
+    dual_count = sum(row.get("fiveh_pct") is not None and row.get("used_pct") is not None
+                     for row in rows)
+    rem_vals = [_remain_pct(row, "used_pct") for row, level in zip(rows, levels)
+                if level != "unknown" and row.get("used_pct") is not None]
     avg_rem = f"{sum(rem_vals) / len(rem_vals):.0f}%" if rem_vals else "—"
     return (
         '<div class="summary-strip" aria-label="额度概览统计">'
         f'<div class="kpi"><span class="kpi-label">监控源总数</span><span class="kpi-val">{total}</span><span class="kpi-sub">含 {dual_count} 个 5h+主额度双窗来源</span></div>'
-        f'<div class="kpi ok"><span class="kpi-label">正常可用</span><span class="kpi-val">{healthy}</span><span class="kpi-sub">主额度与 5h 窗均充裕</span></div>'
-        f'<div class="kpi warn"><span class="kpi-label">快刷新 / 关注</span><span class="kpi-val">{warn_count}</span><span class="kpi-sub">临近重置或余量偏低</span></div>'
+        f'<div class="kpi ok"><span class="kpi-label">正常可用</span><span class="kpi-val">{healthy}</span><span class="kpi-sub">已报告窗口余量充足</span></div>'
+        f'<div class="kpi warn"><span class="kpi-label">快刷新 / 关注</span><span class="kpi-val">{warn_count}</span><span class="kpi-sub">其中数据待核实 {unknown} 项</span></div>'
         f'<div class="kpi bad"><span class="kpi-label">限流 / 已耗尽</span><span class="kpi-val">{exhausted}</span><span class="kpi-sub">主额度用尽或 5h 满载</span></div>'
-        f'<div class="kpi accent"><span class="kpi-label">平均剩余</span><span class="kpi-val">{avg_rem}</span><span class="kpi-sub">按剩余从低到高排序</span></div>'
+        f'<div class="kpi accent"><span class="kpi-label">平均剩余</span><span class="kpi-val">{avg_rem}</span><span class="kpi-sub">有效主窗口等权平均</span></div>'
         '</div>'
     )
 
@@ -1119,13 +1097,18 @@ def _subs_html(
 ) -> str:
     fin = _load_finance()
     cfg = _load_finance_config() if (public and replacements is None) else {}
+    return _render_subscriptions(fin, public, replacements, cfg)
+
+
+def _render_subscriptions(fin: dict, public: bool, replacements=None, cfg=None) -> str:
+    """Render a loaded finance view or the isolated synthetic fixture."""
     prepaid_accounts = fin.get("prepaid", [])
     if public:
         prepaid_accounts = [
             {**account, "name": account["public_name"]}
             for account in prepaid_accounts if account.get("public_name")
         ]
-    if not fin["subs"] and not fin["ledger"] and not prepaid_accounts:
+    if not fin["subs"] and not fin["ledger"] and not prepaid_accounts and not fin.get("non_ai"):
         return ""
 
     active_replacements = (
@@ -1214,7 +1197,7 @@ def _is_window_reset(previous: tuple[str, float, str], current: tuple[str, float
     return previous_pct - current_pct >= 20.0
 
 
-def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, list[dict]]]:
+def _daily_deltas(days: int = 7, *, public: bool = False, include_window: bool = False) -> list[tuple[str, list[dict]]]:
     """从 LOG_CSV 计算每源每日消耗（主额度计数口径）。
 
     普通日为当天末次快照 − 前一日末次快照；跨周期重置时按重置前、后两段相加。
@@ -1227,6 +1210,7 @@ def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, lis
     by_day: dict[str, dict[str, list[tuple[str, float, str]]]] = {}
     dates_by_name: dict[str, list[str]] = {}
     series_names: dict[str, str] = {}
+    kinds: dict[str, str] = {}
     with open(LOG_CSV, encoding="utf-8") as f:
         for r in csv.reader(f):
             if len(r) < 4 or not r[0] or not r[0][0].isdigit() or r[2] != "ok":
@@ -1236,6 +1220,8 @@ def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, lis
             except ValueError:
                 continue
             name = r[1].split("（")[0].strip()  # 合并标签改名（如 Kimi 本人 99/月→948/年）
+            if not (0 <= pct < float("inf")):
+                continue
             if name == "Gemini · Cloud (Claude)":
                 name = "Gemini · Claude"
             elif name == "Gemini · 3.8 Flash":
@@ -1252,6 +1238,7 @@ def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, lis
                 day_map[series] = []
                 dates_by_name.setdefault(series, []).append(day_str)
                 series_names[series] = name
+                kinds[series] = kind
             day_map[series].append((r[0], pct, reset))
     prev_day_for: dict[tuple[str, str], str] = {}
     for series, day_list in dates_by_name.items():
@@ -1294,6 +1281,7 @@ def _daily_deltas(days: int = 7, *, public: bool = False) -> list[tuple[str, lis
                     reset = True
             delta += max(0.0, sequence[-1][1] - segment_start)
             rows.append({"name": name, "delta": round(delta, 1),
+                         **({"window_kind": kinds[series]} if include_window else {}),
                          "reset": reset, "partial": partial})
         out.append((d, rows))
     return out
@@ -1303,14 +1291,26 @@ def _history_html(public: bool, days: int = 7, controls: bool = False,
                   more_href: str = "",
                   replacements: list[tuple[str, str]] | None = None) -> str:
     """每日消耗柱状图：按天分块，源按消耗降序，纯 CSS 横条。"""
-    history_days = _daily_deltas(days=days, public=public)
+    history_days = _daily_deltas(days=days, public=public, include_window=True)
+    return _render_history(history_days, public, days, controls, more_href, replacements)
+
+
+def _render_history(history_days, public, days, controls, more_href="", replacements=None):
+    """Render visible deltas by calendar day. Keep gaps instead of stretching time."""
+
     if not history_days:
-        return ""
+        return '<p class="no-data">暂无连续的用量记录。</p>' if controls else ""
     if public and replacements is None:
         replacements = _ordered_replacements(_load_finance_config())
     blocks = []
     source_names: set[str] = set()
-    for day_index, (d, rows) in enumerate(history_days):
+    for index, (d, rows) in enumerate(history_days):
+        try:
+            day_index = (dt.date.fromisoformat(history_days[0][0]) - dt.date.fromisoformat(d)).days
+        except ValueError:
+            day_index = index
+        if day_index >= days:
+            continue
         shown = [r for r in rows if r["delta"] > 0.05]
         resets = [r for r in rows if r["reset"] and r["delta"] <= 0.05]
         lines = []
@@ -1320,23 +1320,25 @@ def _history_html(public: bool, days: int = 7, controls: bool = False,
                 name = _public_name(r["name"], replacements) if public else r["name"]
                 source_names.add(name)
                 w = max(3, round(r["delta"] / mx * 100))
+                kind = "month" if r.get("window_kind") == "month" else "week"
                 tags = ("*" if r["partial"] else "") + (" ↺" if r["reset"] else "")
                 lines.append(
-                    f'<div class="hrow" data-source="{_html_text(name)}">'
+                    f'<div class="hrow" data-source="{_html_text(name)}" data-kind="{kind}">'
                     f'<span class="hname" title="{_html_text(name)}">{_html_text(name)}</span>'
                     f'<div class="hbar"><div class="hfill" style="width:{w}%"></div></div>'
                     f'<span class="hval">+{r["delta"]:g}%{tags}</span></div>')
         else:
             lines.append('<div class="hrow dim">当日未记录到消耗</div>')
         for r in resets:
+            kind = "month" if r.get("window_kind") == "month" else "week"
             name = _public_name(r["name"], replacements) if public else r["name"]
             source_names.add(name)
             lines.append(
-                f'<div class="hrow dim" data-source="{_html_text(name)}">'
+                f'<div class="hrow dim" data-source="{_html_text(name)}" data-kind="{kind}">'
                 f'{_html_text(name)} ↺ 周期重置</div>')
         day_meta = f'<span class="hdate-meta">{len(shown)} 项有消耗</span>' if shown else ""
         blocks.append(
-            f'<div class="hday" data-day-index="{day_index}">'
+            f'<div class="hday" data-day-index="{day_index}" data-date="{_html_text(d)}">'
             f'<div class="hdate"><span class="hdate-day">{_html_text(d[5:])}</span>{day_meta}</div>'
             f'{"".join(lines)}</div>')
 
@@ -1365,9 +1367,9 @@ def _history_html(public: bool, days: int = 7, controls: bool = False,
     )
     return ('<div class="section-head"><h2>📊 每日消耗（主额度口径）</h2>' + more + '</div>'
             + tools + "".join(blocks) + empty_box
-            + '<div class="sub">普通日 = 当天末次快照 − 前一日末次快照；↺ 跨周期重置日按重置前后分段相加；'
-              '* 底账首日或快照中断后从当天首次快照起算；短时窗口（5h / 当前时段）不计；'
-              '底账随快照积累逐日丰富</div>')
+            + '<div class="sub">每日用量按主窗口已用比例的变化计算，单位为百分点。↺ 表示跨周期重置，重置前后分段相加。'
+              '* 表示仅计入当天首次快照后的用量。5 小时窗口不计入。'
+              '横条相对当日最大值缩放。</div>')
 
 
 def _nav_html(active: str) -> str:
@@ -1434,43 +1436,24 @@ def _freshness_html(now: str, *, auto_update: bool = False) -> str:
 </script>'''
 
 
-def _history_filter_script() -> str:
-    return '''<script>
-(()=>{
-  const buttons=[...document.querySelectorAll('[data-days]')];
-  const source=document.getElementById('sourceFilter');
-  const emptyBox=document.getElementById('historyEmpty');
-  function applyFilters(){
-    const limit=Number(document.querySelector('[data-days].active')?.dataset.days || 7);
-    const selected=source?.value || '';
-    let visibleDays=0;
-    document.querySelectorAll('.hday[data-day-index]').forEach(day=>{
-      const inRange=Number(day.dataset.dayIndex)<limit;
-      let hasVisibleRow=false;
-      day.querySelectorAll('.hrow').forEach(row=>{
-        const matches=!selected || row.dataset.source===selected;
-        row.hidden=!inRange || !matches;
-        if(!row.hidden) hasVisibleRow=true;
-      });
-      const meta=day.querySelector('.hdate-meta');
-      if(meta) meta.hidden=Boolean(selected);
-      day.hidden=!inRange || !hasVisibleRow;
-      if(!day.hidden) visibleDays+=1;
-    });
-    if(emptyBox) emptyBox.hidden=visibleDays>0;
-  }
-  buttons.forEach(button=>button.addEventListener('click',()=>{
-    buttons.forEach(other=>other.classList.toggle('active',other===button));
-    applyFilters();
-  }));
-  source?.addEventListener('change',applyFilters);
-  applyFilters();
-})();
-</script>'''
+def _account_tools() -> str:
+    """Use only the already visible card text for client-side account queries."""
+    return """<div class="account-tools">
+<label class="query-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16l5 5"/></svg>
+<input type="search" id="accountQuery" aria-label="搜索账号或平台" placeholder="搜索账号或平台" autocomplete="off"></label>
+<select id="accountStatus" aria-label="按状态筛选">
+<option value="all">全部状态</option><option value="ok">正常</option>
+<option value="low">余量偏低</option><option value="soon">临近重置</option>
+<option value="limited">限流或耗尽</option><option value="unknown">数据待核实</option></select>
+<select id="accountOrder" aria-label="排列顺序">
+<option value="asc">剩余从低到高</option><option value="desc">剩余从高到低</option>
+<option value="short">5h 已用优先</option><option value="name">按账号名称</option></select>
+<button type="button" id="accountReset">重置</button></div>
+<div id="matchInfo" role="status"></div>"""
 
 
 def _overview_filter_bar(visible_rows: list[dict], alerts: list[dict]) -> str:
-    if len(visible_rows) <= 3:
+    if not visible_rows:
         return ""
     alert_names = {a.get("name") for a in alerts}
     counts: dict[str, int] = {}
@@ -1479,67 +1462,75 @@ def _overview_filter_bar(visible_rows: list[dict], alerts: list[dict]) -> str:
         pkey, _, _ = _provider_meta(r.get("name", ""))
         group_key = "gemini" if pkey in {"gemini", "argon"} else pkey
         counts[group_key] = counts.get(group_key, 0) + 1
-        wrem = _remain_pct(r, "used_pct")
-        fp = r.get("fiveh_pct")
-        if (
-            r.get("status") != "ok"
-            or r.get("name") in alert_names
-            or r.get("stale")
-            or r.get("cache_fallback")
-            or (wrem is not None and wrem <= 20)
-            or (fp is not None and fp >= 80)
-        ):
+        if _quota_level(r, r.get("name") in alert_names) != "ok":
             attn_count += 1
     buttons = [
         f'<button type="button" class="filter-pill active" data-filter="all">全部 ({len(visible_rows)})</button>'
     ]
     if attn_count:
         buttons.append(
-            f'<button type="button" class="filter-pill warn" data-filter="attn">⚡ 关注 ({attn_count})</button>'
+            f'<button type="button" class="filter-pill warn" data-filter="attn">全部提醒 ({attn_count})</button>'
         )
     for key, label in (
-        ("codex", "⚡ Codex"),
-        ("kimi", "🌙 Kimi"),
-        ("gemini", "✨ Gemini"),
-        ("claude", "🎭 Claude"),
-        ("minimax", "🎬 MiniMax"),
+        ("codex", "Codex"),
+        ("kimi", "Kimi"),
+        ("gemini", "Gemini"),
+        ("claude", "Claude"),
+        ("minimax", "MiniMax"),
     ):
         if counts.get(key):
             buttons.append(
                 f'<button type="button" class="filter-pill" data-filter="{key}">{label} ({counts[key]})</button>'
             )
-    return f'<div class="filter-bar" role="toolbar" aria-label="按模型筛选">{"".join(buttons)}</div>'
+    return _account_tools() + f'<div class="filter-bar" role="toolbar" aria-label="按模型筛选">{"".join(buttons)}</div>'
 
 
-def _overview_filter_script() -> str:
-    return '''<script>
-(()=>{
-  window.__quotaFilter=window.__quotaFilter||'all';
-  function matchesCard(card,mode){
-    if(mode==='all') return true;
-    if(mode==='attn') return card.dataset.state==='attn';
-    const p=card.dataset.provider||'';
-    if(mode==='gemini') return p==='gemini'||p==='argon';
-    return p===mode;
-  }
-  window.__applyOverviewFilter=function(){
-    const mode=window.__quotaFilter||'all';
-    document.querySelectorAll('.filter-bar [data-filter]').forEach(btn=>{
-      btn.classList.toggle('active',btn.dataset.filter===mode);
-    });
-    document.querySelectorAll('.grid .card[data-provider]').forEach(card=>{
-      card.hidden=!matchesCard(card,mode);
-    });
-  };
-  document.addEventListener('click',ev=>{
-    const btn=ev.target.closest('.filter-bar [data-filter]');
-    if(!btn) return;
-    window.__quotaFilter=btn.dataset.filter||'all';
-    window.__applyOverviewFilter();
-  });
-  window.__applyOverviewFilter();
-})();
-</script>'''
+def _asset(name: str) -> str:
+    """Inline application assets so downloaded snapshots continue to work offline."""
+    return (Path(__file__).parent / "dashboard" / name).read_text(encoding="utf-8")
+
+
+def _dashboard_page(*, page: str, now: str, title: str, heading: str,
+                    detail: str, content: str, demo: bool, public: bool) -> str:
+    """Assemble a report strictly from its visible markup and static assets."""
+    split = page != "all"
+    navigation = _nav_html(page) if split else (
+        '<nav class="nav" aria-label="页面导航">'
+        '<a href="#overview">额度概览</a><a href="#history">每日消耗</a>'
+        '<a href="#subscriptions">订阅账单</a></nav>'
+    )
+    freshness = _freshness_html(now, auto_update=page == "overview") if split else ""
+    scripts = []
+    style = _asset("page.css")
+    if page in ("all", "overview"):
+        scripts.append(_asset("overview.js"))
+    if page in ("all", "history"):
+        scripts.append(_asset("history.js"))
+    if page in ("all", "subscriptions"):
+        scripts.append(_asset("cost.js"))
+        style += _asset("cost.css")
+    if not split:
+        scripts.append(_asset("tabs.js"))
+    script = "\n".join(scripts)
+    info = "合成数据" if demo else "公开快照" if public else "本机看板"
+    stamp = "示例时间" if demo else "更新于"
+    link = '<a href="demo.html">体验示例</a>' if split and public else ""
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>{title} · {now}</title><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="quota-generated-at" content="{now}">
+<meta name="theme-color" content="#0a111a">
+<style>{style}</style></head><body>
+<header class="mast"><div class="brand"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true">
+<circle cx="18" cy="18" r="14" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="68 24" transform="rotate(100 18 18)"/>
+<path d="M18 18 30 6" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+<circle cx="18" cy="18" r="4" fill="currentColor"/></svg>Quota Monitor</div>
+{navigation}<div class="links">{link}<a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></header>
+<header class="page-head"><h1>{heading}</h1>
+<div class="ts">{stamp} {now} · {info} · {detail}</div></header>
+<main id="quotaContent">{content}</main>
+{freshness}
+<script>{script}</script>
+</body></html>"""
 
 
 def render_html(rows: list[dict], path: Path | None = None, live: bool = False,
@@ -1551,6 +1542,9 @@ def render_html(rows: list[dict], path: Path | None = None, live: bool = False,
     hidden_names = _public_hidden_codex_names() if public else set()
     replacements = _ordered_replacements(_load_finance_config()) if public else []
     now = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    if demo:
+        import quota_demo
+        now = quota_demo.STAMP
 
     if page in {"all", "overview"}:
         visible_rows = _visible_quota_rows(rows)
@@ -1570,13 +1564,12 @@ def render_html(rows: list[dict], path: Path | None = None, live: bool = False,
                 }
                 for r in visible_rows
             ]
-        alerts = _alerts(visible_rows)
+        alerts = [] if demo else _alerts(visible_rows)
         alert_by_name = {a["name"]: a for a in alerts}
         cards = "".join(_card(r, alert_by_name.get(r["name"])) for r in visible_rows)
         banner = _alerts_html(alerts)
         summary_strip = _summary_strip_html(visible_rows, alerts)
         filter_bar = _overview_filter_bar(visible_rows, alerts)
-        filter_script = _overview_filter_script() if filter_bar else ""
         live_ui = """
 <div style="margin:14px 0"><button id="rb" onclick="doRefresh()" style="background:linear-gradient(180deg,#2ea043 0%,#238636 100%);color:#fff;border:1px solid rgba(255,255,255,.15);border-radius:10px;padding:8px 18px;font-size:13.5px;font-weight:600;cursor:pointer;box-shadow:0 4px 12px rgba(35,134,54,.3)">🔄 立即刷新全部额度</button>
 <span id="st" style="font-size:12.5px;color:#8b949e;margin-left:10px"></span></div>
@@ -1592,246 +1585,41 @@ async function poll(){
   }catch(e){setTimeout(poll,3000);}
 }
 </script>""" if live else ""
-    else:
-        cards = banner = summary_strip = filter_bar = filter_script = live_ui = ""
+        overview = (
+            f'{live_ui}{summary_strip}{banner}{filter_bar}'
+            f'<div class="grid account-grid">{cards}</div>'
+        )
 
-    if demo:
-        heading = "🤖 AI 额度监控 · DEMO"
-        title = "DEMO · AI 额度监控"
-        detail = "合成数据 · 无真实账号 · 离线演示"
-        content = (
-            '<p role="note">演示模式：全部数字为合成样例，不代表真实余额。'
-            '可使用下方筛选器体验正常、短窗耗尽及采集失败状态。</p>'
-            f'{summary_strip}{banner}{filter_bar}<div class="grid">{cards}</div>'
-        )
-    elif page == "overview":
-        heading = "🤖 AI 额度监控"
-        title = "AI 额度监控"
-        detail = "卡片按剩余从小到大"
-        content = (
-            f'{live_ui}{summary_strip}{banner}{filter_bar}<div class="grid">{cards}</div>'
-            f'{_history_html(public, days=2, more_href="history.html", replacements=replacements)}'
-        )
+    if page == "overview":
+        heading = title = "AI 额度监控"
+        detail = "百分比表示已用额度"
+        content = overview + _history_html(public, days=2, more_href="history.html",
+                                           replacements=replacements)
     elif page == "history":
-        heading = "📊 每日消耗"
+        heading = "每日消耗"
         title = "每日消耗 · AI 额度监控"
-        detail = "默认最近 7 天，可切换 30 天并按账号筛选"
-        content = _history_html(public, days=30, controls=True, replacements=replacements) + _history_filter_script()
+        detail = "按主额度窗口计算"
+        content = _history_html(public, days=30, controls=True, replacements=replacements)
     elif page == "subscriptions":
-        heading = "💳 订阅账单"
+        heading = "订阅账单"
         title = "订阅账单 · AI 额度监控"
-        detail = "订阅、历史充值与非 AI 固定支出"
+        detail = "固定月均与历史充值分开统计"
         content = _subs_html(public, replacements=replacements)
     else:
-        heading = "🤖 AI 额度监控"
-        title = "AI 额度监控"
-        detail = "卡片按剩余从小到大"
-        content = (
-            f'{live_ui}{summary_strip}{banner}{filter_bar}<div class="grid">{cards}</div>'
-            f'{_history_html(public, replacements=replacements)}{_subs_html(public, replacements=replacements)}'
+        if demo:
+            history = _render_history(quota_demo.days(), False, 30, True)
+            subs = _render_subscriptions(quota_demo.subscriptions(), False)
+        else:
+            history = _history_html(public, days=30, controls=True, replacements=replacements)
+            subs = _subs_html(public, replacements=replacements)
+        heading = title = "AI 额度监控" + (" · DEMO" if demo else "")
+        detail = "不连接真实账号" if demo else "百分比表示已用额度"
+        content = "".join(
+            f'<section id="{key}" class="local-tab">{view or "暂无记录"}</section>'
+            for key, view in (("overview", overview), ("history", history), ("subscriptions", subs))
         )
-
-    split_site = page != "all"
-    navigation = _nav_html(page) if split_site else ""
-    freshness = _freshness_html(now, auto_update=page == "overview") if split_site else ""
-    html = f"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
-<title>{title} · {now}</title><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="quota-generated-at" content="{now}">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
-<style>
-*{{box-sizing:border-box}}
-html{{scroll-behavior:smooth}}
-body{{background:radial-gradient(ellipse 90% 55% at 50% -18%,rgba(56,139,253,.16),transparent 65%),radial-gradient(ellipse 60% 40% at 85% 10%,rgba(163,113,247,.08),transparent 60%),#090d13;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","PingFang SC","Hiragino Sans GB",system-ui,sans-serif;padding:28px 28px 56px;max-width:1180px;margin:0 auto;line-height:1.45;-webkit-font-smoothing:antialiased}}
-:focus-visible{{outline:2px solid #58a6ff;outline-offset:2px}}
-.page-head{{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 20px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid rgba(240,246,252,.07)}}
-h1{{font-size:26px;font-weight:750;letter-spacing:-.025em;margin:0 0 6px;color:#f0f6fc;display:flex;align-items:center;gap:10px}}
-.ts{{position:relative;padding-left:15px;color:#8b949e;font-size:13px;margin:0;line-height:1.5}}
-.ts::before{{content:"";position:absolute;left:0;top:.48em;width:7px;height:7px;border-radius:99px;background:#3fb950;box-shadow:0 0 8px rgba(63,185,80,.75)}}
-h2{{font-size:17.5px;font-weight:650;letter-spacing:-.015em;color:#f0f6fc;margin:34px 0 14px}}
-a{{color:#58a6ff;text-decoration:none;transition:color .15s}} a:hover{{color:#79c0ff;text-decoration:underline}}
-.nav{{position:sticky;top:12px;z-index:20;display:flex;gap:6px;width:max-content;max-width:100%;padding:5px;margin:0 0 22px;background:rgba(17,22,29,.84);border:1px solid rgba(240,246,252,.11);border-radius:13px;backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%);box-shadow:0 10px 28px rgba(0,0,0,.38)}}
-.nav a{{color:#8b949e;padding:7px 15px;border-radius:9px;font-size:13px;font-weight:600;white-space:nowrap;transition:all .18s ease}}
-.nav a:hover{{color:#f0f6fc;text-decoration:none;background:rgba(110,118,129,.16)}}
-.nav a.active{{color:#fff;background:linear-gradient(180deg,#2ea043 0%,#238636 100%);box-shadow:0 2px 8px rgba(35,134,54,.38),inset 0 1px 0 rgba(255,255,255,.18)}}
-.update-notice{{position:fixed;right:20px;bottom:20px;z-index:30;background:linear-gradient(135deg,#1f6feb,#388bfd);color:#fff;border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:10px 14px;font-size:13px;font-weight:500;box-shadow:0 10px 30px rgba(0,0,0,.45)}}
-.update-notice button{{margin-left:10px;border:0;border-radius:7px;padding:5px 10px;background:#fff;color:#0969da;cursor:pointer;font-weight:600;transition:transform .15s}}
-.update-notice button:hover{{transform:scale(1.03)}}
-[hidden]{{display:none!important}}
-.summary-strip{{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:0 0 20px}}
-.summary-strip.subs-kpi{{grid-template-columns:repeat(4,minmax(0,1fr))}}
-.kpi{{background:linear-gradient(180deg,rgba(24,30,40,.9) 0%,rgba(16,20,28,.95) 100%);border:1px solid rgba(48,54,61,.85);border-radius:14px;padding:13px 16px;display:flex;flex-direction:column;gap:3px;box-shadow:0 4px 14px rgba(0,0,0,.18),inset 0 1px 0 rgba(255,255,255,.04)}}
-.kpi-label{{font-size:11.5px;font-weight:600;color:#8b949e;letter-spacing:.02em}}
-.kpi-val{{font-size:24px;font-weight:750;color:#f0f6fc;letter-spacing:-.03em;line-height:1.15;font-variant-numeric:tabular-nums;word-break:break-word}}
-.kpi-sub{{font-size:11px;color:#6e7681;margin-top:1px;line-height:1.35}}
-.kpi.ok .kpi-val{{color:#3fb950}}
-.kpi.warn .kpi-val{{color:#f0883e}}
-.kpi.bad .kpi-val{{color:#ff7b72}}
-.kpi.accent .kpi-val{{color:#58a6ff}}
-table{{border-collapse:separate;border-spacing:0;width:100%;background:rgba(22,27,34,.85);border:1px solid rgba(48,54,61,.85);border-radius:14px;overflow:hidden}}
-td{{border-bottom:1px solid rgba(48,54,61,.6);padding:10px 14px;font-size:14px}}
-tr:last-child td{{border-bottom:0}}
-.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:16px;align-items:stretch}}
-.prepaid-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px;align-items:stretch}}
-.card,.scard{{position:relative;overflow:hidden;display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(26,32,43,.94) 0%,rgba(16,21,29,.98) 100%);border:1px solid rgba(56,63,73,.78);border-radius:16px;padding:18px 20px;box-shadow:0 6px 22px rgba(0,0,0,.26),inset 0 1px 0 rgba(255,255,255,.05);transition:transform .2s cubic-bezier(.16,1,.3,1),border-color .2s ease,box-shadow .2s ease}}
-.card::before,.scard::before{{content:"";position:absolute;top:0;left:0;right:0;height:2.5px;background:linear-gradient(90deg,rgba(88,166,255,.65),rgba(88,166,255,.1));opacity:.85}}
-.card[data-provider="codex"]::before,.scard[data-provider="codex"]::before{{background:linear-gradient(90deg,#10b981,#34d399)}}
-.card[data-provider="claude"]::before,.scard[data-provider="claude"]::before{{background:linear-gradient(90deg,#f97316,#fb923c)}}
-.card[data-provider="gemini"]::before,.scard[data-provider="gemini"]::before{{background:linear-gradient(90deg,#3b82f6,#60a5fa)}}
-.card[data-provider="argon"]::before,.scard[data-provider="argon"]::before{{background:linear-gradient(90deg,#8b5cf6,#a78bfa)}}
-.card[data-provider="kimi"]::before,.scard[data-provider="kimi"]::before{{background:linear-gradient(90deg,#06b6d4,#38bdf8)}}
-.card[data-provider="minimax"]::before,.scard[data-provider="minimax"]::before{{background:linear-gradient(90deg,#ec4899,#f472b6)}}
-.scard[data-provider="zhipu"]::before{{background:linear-gradient(90deg,#6366f1,#818cf8)}}
-.scard[data-provider="proxy"]::before{{background:linear-gradient(90deg,#f59e0b,#fbbf24)}}
-.scard[data-provider="deepseek"]::before{{background:linear-gradient(90deg,#0ea5e9,#38bdf8)}}
-.scard[data-provider="apple"]::before{{background:linear-gradient(90deg,#94a3b8,#e2e8f0)}}
-.top{{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}}
-.title-wrap{{display:flex;flex-direction:column;gap:4px;min-width:0}}
-.pbadge{{display:inline-flex;align-items:center;gap:4px;width:max-content;font-size:10.5px;font-weight:600;color:#8b949e;background:rgba(110,118,129,.13);border:1px solid rgba(240,246,252,.07);padding:2px 7px;border-radius:6px;letter-spacing:.02em}}
-[data-provider="claude"] .pbadge{{color:#fdba74;background:rgba(249,115,22,.12);border-color:rgba(249,115,22,.24)}}
-[data-provider="gemini"] .pbadge{{color:#93c5fd;background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.24)}}
-[data-provider="argon"] .pbadge{{color:#c4b5fd;background:rgba(139,92,246,.12);border-color:rgba(139,92,246,.24)}}
-[data-provider="codex"] .pbadge{{color:#6ee7b7;background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.24)}}
-[data-provider="kimi"] .pbadge{{color:#7dd3fc;background:rgba(6,182,212,.12);border-color:rgba(6,182,212,.24)}}
-[data-provider="minimax"] .pbadge{{color:#f9a8d4;background:rgba(236,72,153,.12);border-color:rgba(236,72,153,.24)}}
-[data-provider="zhipu"] .pbadge{{color:#a5b4fc;background:rgba(99,102,241,.12);border-color:rgba(99,102,241,.24)}}
-[data-provider="proxy"] .pbadge{{color:#fcd34d;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.24)}}
-[data-provider="deepseek"] .pbadge{{color:#7dd3fc;background:rgba(14,165,233,.12);border-color:rgba(14,165,233,.24)}}
-[data-provider="apple"] .pbadge{{color:#e2e8f0;background:rgba(148,163,184,.14);border-color:rgba(148,163,184,.28)}}
-.name{{font-size:15.5px;font-weight:650;color:#f0f6fc;letter-spacing:-.01em;line-height:1.3;word-break:break-word;min-height:2.6em}}
-.win-label{{font-size:11px;font-weight:600;color:#8b949e;letter-spacing:.01em;margin-bottom:2px}}
-.pill{{font-size:11px;font-weight:600;padding:3px 9px;border-radius:99px;letter-spacing:.02em;flex-shrink:0;border:1px solid transparent;margin-top:2px}}
-.pill.ok{{background:rgba(63,185,80,.12);color:#3fb950;border-color:rgba(63,185,80,.28)}}
-.pill.bad{{background:rgba(248,81,73,.14);color:#ff7b72;border-color:rgba(248,81,73,.32)}}
-.pill.stale{{background:rgba(139,148,158,.14);color:#8b949e;border-color:rgba(139,148,158,.28)}}
-.pill.warn{{background:rgba(240,136,62,.14);color:#f0883e;border-color:rgba(240,136,62,.32)}}
-.card.urgent{{border-color:rgba(240,136,62,.55);background:linear-gradient(180deg,rgba(240,136,62,.08) 0%,rgba(16,21,29,.98) 48%)}}
-.scard.urgent{{border-color:rgba(248,81,73,.42);background:linear-gradient(180deg,rgba(248,81,73,.07) 0%,rgba(16,21,29,.98) 48%)}}
-.stat-row{{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:2px 0 9px}}
-.pct{{font-size:36px;font-weight:750;letter-spacing:-1.5px;line-height:1;font-variant-numeric:tabular-nums}}
-.remain{{font-size:12.5px;font-weight:600;color:#c9d1d9;background:rgba(110,118,129,.15);border:1px solid rgba(240,246,252,.08);padding:3px 9px;border-radius:7px;font-variant-numeric:tabular-nums}}
-.alertband{{background:linear-gradient(135deg,rgba(240,136,62,.13) 0%,rgba(210,153,34,.05) 100%);border:1px solid rgba(240,136,62,.38);border-left:4px solid #f0883e;border-radius:14px;padding:14px 18px;margin:0 0 18px;box-shadow:0 4px 16px rgba(0,0,0,.18)}}
-.alertband h3{{margin:0 0 10px;font-size:14.5px;font-weight:650;color:#f0883e}}
-.alertband ul{{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:8px 12px}}
-.alertband li{{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;color:#e6edf3;background:rgba(13,17,23,.52);border:1px solid rgba(240,136,62,.22);border-radius:10px;padding:7px 11px}}
-.alert-name{{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
-.alert-detail{{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;font-variant-numeric:tabular-nums}}
-.alert-win{{font-size:11px;font-weight:600;color:#d29922;background:rgba(210,153,34,.14);border:1px solid rgba(210,153,34,.25);padding:1px 6px;border-radius:5px}}
-.alert-time{{color:#c9d1d9}}
-.alert-rem{{color:#f0883e;font-weight:700}}
-.filter-bar{{display:flex;align-items:center;gap:8px;margin:0 0 16px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}}
-.filter-bar::-webkit-scrollbar{{display:none}}
-.filter-pill{{appearance:none;border:1px solid rgba(56,63,73,.85);background:rgba(22,27,34,.85);color:#9ca3af;border-radius:99px;padding:6px 13px;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:all .16s ease}}
-.filter-pill:hover{{border-color:rgba(88,166,255,.55);color:#f0f6fc;background:rgba(30,38,48,.95)}}
-.filter-pill.active{{background:linear-gradient(180deg,#1f6feb 0%,#1a5bd0 100%);border-color:rgba(88,166,255,.65);color:#fff;box-shadow:0 2px 10px rgba(31,111,235,.32)}}
-.filter-pill.warn.active{{background:linear-gradient(180deg,#d97706 0%,#b45309 100%);border-color:rgba(240,136,62,.75);box-shadow:0 2px 10px rgba(240,136,62,.3)}}
-.bar{{height:8px;background:rgba(110,118,129,.2);border-radius:99px;overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.35)}}
-.bar.small{{height:6px;margin-top:6px}}
-.fill{{height:100%;border-radius:99px;transition:width .5s cubic-bezier(.22,1,.36,1)}}
-.meta{{font-size:12.5px;color:#c9d1d9;margin-top:8px;font-variant-numeric:tabular-nums}}
-.main-meta{{margin-bottom:4px;color:#9ca3af}}
-.sub-box{{background:rgba(11,15,21,.62);border:1px solid rgba(56,63,73,.68);border-radius:11px;padding:10px 12px;margin-top:11px}}
-.sub-box.exhausted{{background:linear-gradient(180deg,rgba(248,81,73,.09) 0%,rgba(11,15,21,.68) 100%);border-color:rgba(248,81,73,.38)}}
-.sub-box.single-win{{background:rgba(13,17,23,.36);border-style:dashed;border-color:rgba(48,54,61,.55)}}
-.sub-head{{display:flex;align-items:center;justify-content:space-between;gap:8px}}
-.sub-box .sub{{margin:0;font-size:11.5px;font-weight:600;color:#c9d1d9;letter-spacing:.01em}}
-.sub-stats{{display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}}
-.sub-pct{{font-size:13px;font-weight:700}}
-.sub-rem,.sub-tag{{font-size:10.5px;font-weight:600;color:#8b949e;background:rgba(110,118,129,.14);border:1px solid rgba(240,246,252,.06);padding:1px 6px;border-radius:5px}}
-.sub-box .meta{{margin-top:6px;font-size:11.5px;color:#8b949e}}
-.card:hover,.scard:hover{{transform:translateY(-2px);border-color:rgba(88,166,255,.55);box-shadow:0 12px 30px rgba(0,0,0,.38),0 0 0 1px rgba(88,166,255,.12)}}
-.sname{{font-size:14.25px;font-weight:650;color:#f0f6fc;letter-spacing:-.01em;line-height:1.35;overflow-wrap:break-word;text-wrap:balance}}
-.scost-main{{font-size:23px;font-weight:750;color:#58a6ff;letter-spacing:-.02em;line-height:1.25;margin:2px 0 12px;font-variant-numeric:tabular-nums}}
-.scost-main.compact{{font-size:17.5px;line-height:1.35}}
-.scost-main.compact.long{{font-size:15.5px;line-height:1.4}}
-.scost-main.free{{color:#3fb950}}
-.scost-note{{font-size:12px;color:#8b949e;line-height:1.5;background:rgba(11,15,21,.52);border:1px solid rgba(48,54,61,.6);border-radius:10px;padding:8px 11px;margin:0 0 12px}}
-.prepaid-card .scost-main{{margin-bottom:4px}}
-.prepaid-card .sub-box{{margin:12px 0}}
-.prepaid-card .sub-box .meta{{margin-top:0;font-size:12.5px;color:#c9d1d9}}
-.smeta{{font-size:12.5px;color:#8b949e;font-variant-numeric:tabular-nums}}
-.cd{{font-size:11px;font-weight:600;padding:3px 9px;border-radius:99px;margin-left:6px;white-space:nowrap;border:1px solid transparent;flex-shrink:0}}
-.top .cd{{margin-left:0;margin-top:2px}}
-.cd.green{{background:rgba(63,185,80,.12);color:#3fb950;border-color:rgba(63,185,80,.28)}}
-.cd.yellow{{background:rgba(210,153,34,.14);color:#d29922;border-color:rgba(210,153,34,.3)}}
-.cd.red{{background:rgba(248,81,73,.14);color:#ff7b72;border-color:rgba(248,81,73,.32)}}
-.cd.neutral{{background:rgba(110,118,129,.15);color:#9ca3af;border-color:rgba(240,246,252,.08)}}
-.table-wrap{{overflow-x:auto;border:1px solid rgba(56,63,73,.78);border-radius:16px;background:linear-gradient(180deg,rgba(24,30,40,.9) 0%,rgba(15,20,27,.96) 100%);box-shadow:0 6px 22px rgba(0,0,0,.24)}}
-table.ledger{{border:0;border-radius:0;background:transparent}}
-table.ledger thead th{{background:rgba(11,15,21,.65);color:#8b949e;font-size:11.5px;font-weight:650;letter-spacing:.03em;padding:11px 16px;text-align:left;border-bottom:1px solid rgba(56,63,73,.72);white-space:nowrap}}
-table.ledger thead th.amt{{text-align:right}}
-table.ledger tbody tr{{transition:background .15s ease}}
-table.ledger tbody tr:hover{{background:rgba(56,139,253,.06)}}
-table.ledger td{{font-size:13.5px;padding:11px 16px;border-bottom:1px solid rgba(48,54,61,.5)}}
-table.ledger td.ldate{{color:#8b949e;white-space:nowrap;width:118px;font-variant-numeric:tabular-nums}}
-table.ledger td.litem{{color:#e6edf3;font-weight:500}}
-table.ledger td.amt{{text-align:right;color:#f0883e;font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}}
-table.ledger td.amt.credit{{color:#3fb950}}
-table.ledger td.amt.zero{{color:#8b949e}}
-.ledger-footer{{display:flex;justify-content:center;margin-top:12px}}
-.ledger-toggle{{appearance:none;border:1px solid rgba(56,63,73,.85);background:rgba(22,27,34,.9);color:#c9d1d9;border-radius:9px;padding:8px 16px;font-size:12.5px;font-weight:600;cursor:pointer;transition:all .16s ease}}
-.ledger-toggle:hover{{border-color:#58a6ff;color:#f0f6fc;background:rgba(30,38,48,.95)}}
-.nonai-card .top{{margin-bottom:6px}}
-.nonai-desc{{font-size:12.5px;color:#9ca3af;line-height:1.55}}
-.meta.dim{{color:#6e7681;font-size:11.5px;margin-top:auto;padding-top:11px;border-top:1px solid rgba(48,54,61,.45)}}
-.card > .main-meta + .meta.dim{{margin-top:auto}}
-.card > .sub-box + .meta.dim{{margin-top:11px}}
-.sub{{font-size:11.5px;color:#8b949e;margin-top:12px;line-height:1.5}}
-.msg{{font-size:13px;color:#d29922;margin-top:6px}}
-.hday{{background:linear-gradient(180deg,rgba(28,34,44,.88) 0%,rgba(19,24,32,.94) 100%);border:1px solid rgba(48,54,61,.85);border-radius:14px;padding:14px 18px;margin-bottom:12px;box-shadow:0 2px 10px rgba(0,0,0,.16)}}
-.hdate{{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;font-weight:600;color:#8b949e;margin-bottom:10px;font-variant-numeric:tabular-nums}}
-.hdate-meta{{font-size:11px;font-weight:600;color:#8b949e;background:rgba(110,118,129,.12);border:1px solid rgba(240,246,252,.06);padding:2px 8px;border-radius:99px}}
-.hrow{{display:flex;align-items:center;gap:12px;margin:6px 0;font-size:13px}}
-.hrow.dim{{color:#8b949e}}
-.hname{{width:184px;flex-shrink:0;color:#c9d1d9;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.hbar{{flex:1;height:9px;background:rgba(110,118,129,.16);border-radius:99px;overflow:hidden}}
-.hfill{{height:100%;background:linear-gradient(90deg,#1f6feb 0%,#58a6ff 100%);border-radius:99px;transition:width .35s ease}}
-.hval{{width:76px;text-align:right;color:#58a6ff;font-weight:600;flex-shrink:0;font-variant-numeric:tabular-nums}}
-.section-head{{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:30px 0 12px}}
-.section-head h2{{margin:0}}
-.section-count{{font-size:11.5px;font-weight:600;color:#8b949e;background:rgba(110,118,129,.13);border:1px solid rgba(240,246,252,.07);padding:3px 10px;border-radius:99px;white-space:nowrap}}
-.more-link{{font-size:13px;font-weight:500;white-space:nowrap}}
-.history-tools{{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 14px}}
-.range-switch{{display:flex;gap:6px}}
-.range-switch button,.source-filter select{{border:1px solid rgba(48,54,61,.9);border-radius:8px;background:#161b22;color:#c9d1d9;padding:7px 12px;font-size:12.5px;font-weight:500;transition:all .15s}}
-.range-switch button{{cursor:pointer}}
-.range-switch button:hover{{border-color:#58a6ff;color:#f0f6fc}}
-.range-switch button.active{{background:#1f6feb;border-color:#1f6feb;color:#fff;box-shadow:0 2px 8px rgba(31,111,235,.35)}}
-.source-filter{{display:flex;align-items:center;gap:8px;color:#8b949e;font-size:12.5px}}
-@media(min-width:960px){{
-  .grid{{grid-template-columns:repeat(3,minmax(0,1fr))}}
-}}
-@media(min-width:601px) and (max-width:959px){{
-  .grid{{grid-template-columns:repeat(2,minmax(0,1fr))}}
-  .summary-strip{{grid-template-columns:repeat(3,minmax(0,1fr))}}
-  .summary-strip.subs-kpi{{grid-template-columns:repeat(2,minmax(0,1fr))}}
-}}
-@media(max-width:600px){{
-  body{{padding:18px 14px 32px}}
-  .nav{{top:6px;width:100%;justify-content:space-between}}
-  .nav a{{padding:7px 9px;font-size:12.5px}}
-  .card,.scard,.kpi,.title-wrap{{min-width:0}}
-  .summary-strip,.summary-strip.subs-kpi{{grid-template-columns:repeat(2,minmax(0,1fr))}}
-  .grid,.prepaid-grid{{grid-template-columns:minmax(0,1fr)}}
-  .section-head{{align-items:center}}
-  table.ledger thead th,table.ledger td{{padding:9px 11px;font-size:12.5px}}
-  table.ledger td.ldate{{width:86px;font-size:12px}}
-  table.ledger td.amt{{white-space:normal;max-width:128px;line-height:1.35}}
-  .history-tools{{align-items:stretch;flex-direction:column}}
-  .source-filter select{{flex:1}}
-  .alertband ul{{grid-template-columns:minmax(0,1fr)}}
-  .alertband li{{flex-wrap:wrap;gap:6px 10px}}
-  .hrow{{gap:7px}}
-  .hname{{width:128px;font-size:12.5px}}
-  .hval{{width:66px}}
-}}
-</style></head><body>
-{navigation}
-<header class="page-head"><div><h1>{heading}</h1>
-<div class="ts">更新于 {now} · {"合成样例 · 离线预览" if demo else "公开快照 · 每小时自动更新" if public else "统一口径：主额度已用 / 重置 · 只读采集"} · {detail}</div></div></header>
-<main id="quotaContent">{content}</main>
-{freshness}
-{filter_script}
-</body></html>"""
+    html = _dashboard_page(page=page, now=now, title=title, heading=heading,
+                           detail=detail, content=content or "暂无记录", demo=demo, public=public)
     if path is not None:
         path.write_text(html, encoding="utf-8")
     return html
@@ -1996,17 +1784,8 @@ def main() -> int:
     if args.demo is not None:
         if args.serve or args.log or args.html or args.public_html or args.json:
             ap.error("--demo cannot be combined with collection/output options")
-        rows = [
-            {"name": "Codex · Demo A", "status": "ok", "used_pct": 32,
-             "used_text": "32%", "fiveh_pct": 18, "fiveh_text": "18%",
-             "note": "合成演示数据"},
-            {"name": "Kimi · Demo B", "status": "ok", "used_pct": 81,
-             "used_text": "81%", "window_kind": "month", "reset": "2027-01-01 00:00",
-             "fiveh_pct": 100, "fiveh_text": "100%",
-             "note": "合成演示数据 · 短窗耗尽"},
-            {"name": "Gemini · Demo C", "status": "演示：来源暂不可用",
-             "note": "合成异常样例，不伪造 0% 余额"},
-        ]
+        import quota_demo
+        rows = quota_demo.accounts()
         out = Path(args.demo)
         out.parent.mkdir(parents=True, exist_ok=True)
         render_html(rows, out, demo=True)
