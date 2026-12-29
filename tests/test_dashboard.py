@@ -1,4 +1,5 @@
 """Behavior of the presentation layer, with synthetic inputs only."""
+import base64
 import csv
 from pathlib import Path
 import tempfile
@@ -65,6 +66,22 @@ class DashboardTests(unittest.TestCase):
                 self.assertIn(expected, html)
             self.assertNotIn("fetch(", html)
             self.assertNotIn("quota-log.csv", html)
+
+    def test_site_and_portable_icons_use_the_same_assets(self):
+        assets = Path(report.__file__).parent / "docs"
+        for page in ("overview", "history", "subscriptions"):
+            site = report._dashboard_page(
+                page=page, now="2026-12-27 12:00", title="Test", heading="Example",
+                detail="Sample", content="", demo=False, public=True, site_icons=True)
+            self.assertIn('class="brand" href="index.html"', site)
+            self.assertIn('href="favicon-32.png"', site)
+            self.assertIn('rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png"', site)
+            self.assertIn('src="apple-touch-icon.png"', site)
+        demo = report.render_html([], demo=True)
+        for name in ("apple-touch-icon.png", "favicon-32.png"):
+            icon = base64.b64encode((assets / name).read_bytes()).decode("ascii")
+            self.assertIn("data:image/png;base64," + icon, demo)
+        self.assertIn('class="brand" href="#overview"', demo)
 
     def test_calendar_gaps_and_window_kinds(self):
         with tempfile.TemporaryDirectory() as folder:

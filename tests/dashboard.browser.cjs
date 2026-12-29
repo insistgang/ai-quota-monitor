@@ -22,15 +22,38 @@ for (const width of [320,390,768,1360]) {
     const count = () => page.locator('.account-grid .card:visible').count();
     assert.equal(await count(),6);
     await fit();
+    assert.equal(await page.locator('.leo-mark').evaluate(img=>img.naturalWidth),180);
+    assert.equal(await page.locator('.person').count(),6);
+    assert.ok((await page.getAttribute('link[rel=icon]','href')).startsWith('data:image/png;base64,'));
+    for (const [key, expected] of [['ok',2],['watch',3],['limited',1],['all',6]]) {
+      const shortcut = page.locator('[data-summary="' + key + '"]');
+      await shortcut.click();
+      assert.equal(await count(),expected);
+      assert.equal(await shortcut.getAttribute('aria-pressed'),'true');
+    }
+    await page.keyboard.press('/');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'accountQuery');
     await page.click('[data-filter="codex"]');
     assert.equal(await count(),2);
     await page.selectOption('#accountOrder','desc');
     assert.match(await page.locator('.card:visible .name').first().innerText(),/Demo B/);
     await page.fill('#accountQuery','DEMO　A');
     assert.equal(await count(),1);
+    await page.locator('.card:visible .person').click();
+    await page.waitForSelector('#history:visible');
+    assert.equal(await page.inputValue('#sourceFilter'),'Codex · Demo A');
+    assert.match(await page.innerText('h1'),/每日消耗/);
+    await page.click('.brand');
+    await page.waitForSelector('#overview:visible');
+    assert.equal(await count(),1);
     await page.selectOption('#accountStatus','unknown');
     assert.equal(await count(),0);
     await page.click('#accountReset');
+    await page.locator('[data-health=unknown] .account-link').click();
+    await page.waitForSelector('.history-hint:visible');
+    assert.equal(await page.inputValue('#sourceFilter'),'');
+    await page.click('.brand');
+    await page.waitForSelector('#overview:visible');
     await page.selectOption('#accountStatus','limited');
     assert.equal(await count(),1);
     assert.match(await page.locator('.card:visible .pill').innerText(),/5h 已满/);

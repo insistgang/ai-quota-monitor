@@ -22,6 +22,15 @@
   if (typeof document === 'undefined') return;
   const byId = id => document.getElementById(id);
   const source = byId('sourceFilter');
+  let pending = '';
+  const manual = !byId('history') && location.hash === '#choose';
+  if (!byId('history') && location.hash === '#account') {
+    try {
+      pending = sessionStorage.getItem('quota:once') || '';
+      sessionStorage.removeItem('quota:once');
+    } catch { /* Manual filtering is always available. */ }
+    history.replaceState(null,'',location.href.split('#')[0]);
+  }
   if (!source) return;
   const tools = source.closest('.history-tools');
   const emptyBox = byId('historyEmpty');
@@ -50,7 +59,11 @@
   panel.innerHTML = '<div class="trend-top"><h3></h3><output></output></div>' +
     '<div class="trend-bars" role="group" aria-label="按日期查看明细"></div>' +
     '<div class="trend-axis"></div><div class="trend-note"></div>';
-  tools.after(panel);
+  const hint = document.createElement('p');
+  hint.className = 'history-hint';
+  hint.setAttribute('role','status');
+  hint.hidden = true;
+  tools.after(hint,panel);
   const bars = panel.querySelector('.trend-bars');
   const caption = panel.querySelector('output');
   let range = 7;
@@ -135,6 +148,26 @@
     render();
   });
   period.onchange = () => {dayFocus='';render();};
-  source.onchange = chooseAccount;
-  chooseAccount();
+  function selectAccount(label) {
+    const options = [...source.options].filter(opt => opt.value);
+    const exact = options.find(opt => opt.value === label);
+    const base = text => text.split('（')[0].trim();
+    const similar = options.filter(opt => base(opt.value) === base(label));
+    const found = exact || (similar.length === 1 ? similar[0] : null);
+    source.value = found?.value || '';
+    hint.hidden = Boolean(found);
+    hint.textContent = found ? '' : '未找到该账号的独立记录。下方显示全部账号，可手动筛选。';
+    chooseAccount();
+  }
+  source.onchange = () => { hint.hidden = true; chooseAccount(); };
+  document.addEventListener('quota:account', event => selectAccount(event.detail));
+  if (pending) selectAccount(pending);
+  else {
+    chooseAccount();
+    if (manual) {
+      hint.textContent = '浏览器限制了跨页选择，请在上方手动选择账号。';
+      hint.hidden = false;
+      history.replaceState(null,'',location.href.split('#')[0]);
+    }
+  }
 })();

@@ -16,6 +16,7 @@ Codex、MiniMax 通过 Sub2API 读取；Kimi 直连 Kimi 官方额度接口（�
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import datetime as dt
 import html
@@ -605,7 +606,7 @@ def _summary_strip_html(rows: list[dict], alerts: list[dict]) -> str:
     avg_rem = f"{sum(rem_vals) / len(rem_vals):.0f}%" if rem_vals else "—"
     return (
         '<div class="summary-strip" aria-label="额度概览统计">'
-        f'<div class="kpi"><span class="kpi-label">监控源总数</span><span class="kpi-val">{total}</span><span class="kpi-sub">含 {dual_count} 个 5h+主额度双窗来源</span></div>'
+        f'<div class="kpi"><span class="kpi-label">监控源总数</span><span class="kpi-val">{total}</span><span class="kpi-sub">其中 {dual_count} 个有双窗口</span></div>'
         f'<div class="kpi ok"><span class="kpi-label">正常可用</span><span class="kpi-val">{healthy}</span><span class="kpi-sub">已报告窗口余量充足</span></div>'
         f'<div class="kpi warn"><span class="kpi-label">快刷新 / 关注</span><span class="kpi-val">{warn_count}</span><span class="kpi-sub">其中数据待核实 {unknown} 项</span></div>'
         f'<div class="kpi bad"><span class="kpi-label">限流 / 已耗尽</span><span class="kpi-val">{exhausted}</span><span class="kpi-sub">主额度用尽或 5h 满载</span></div>'
@@ -1410,6 +1411,9 @@ def _freshness_html(now: str, *, auto_update: bool = False) -> str:
       const timestamp=updated.querySelector('.ts');
       if({str(auto_update).lower()} && content && replacement && timestamp){{
         const scrollY=window.scrollY;
+        const active=document.activeElement;
+        const restore=content.contains(active) ? active.id : '';
+        const cursor=restore==='accountQuery' ? [active.selectionStart,active.selectionEnd] : null;
         content.replaceChildren(...replacement.childNodes);
         document.querySelector('.ts').textContent=timestamp.textContent;
         document.title=updated.title;
@@ -1418,6 +1422,11 @@ def _freshness_html(now: str, *, auto_update: bool = False) -> str:
         notice.dataset.current=latest;
         notice.hidden=true;
         window.__applyOverviewFilter?.();
+        const control=restore && document.getElementById(restore);
+        if(control) {{
+          control.focus({{preventScroll:true}});
+          if(cursor) control.setSelectionRange(...cursor);
+        }}
         window.scrollTo(0,scrollY);
       }}else{{
         notice.hidden=false;
@@ -1490,10 +1499,22 @@ def _asset(name: str) -> str:
     return (Path(__file__).parent / "dashboard" / name).read_text(encoding="utf-8")
 
 
+def _mark_url(filename: str, *, embedded: bool) -> str:
+    """Keep Leo's mark available in a standalone report without a network request."""
+    if not embedded:
+        return filename
+    image = (Path(__file__).parent / "docs" / filename).read_bytes()
+    return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+
+
 def _dashboard_page(*, page: str, now: str, title: str, heading: str,
-                    detail: str, content: str, demo: bool, public: bool) -> str:
+                    detail: str, content: str, demo: bool, public: bool,
+                    site_icons: bool = False) -> str:
     """Assemble a report strictly from its visible markup and static assets."""
     split = page != "all"
+    home = "index.html" if split else "#overview"
+    mark = _mark_url("apple-touch-icon.png", embedded=not site_icons)
+    favicon = _mark_url("favicon-32.png", embedded=not site_icons)
     navigation = _nav_html(page) if split else (
         '<nav class="nav" aria-label="页面导航">'
         '<a href="#overview">额度概览</a><a href="#history">每日消耗</a>'
@@ -1515,15 +1536,17 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
     info = "合成数据" if demo else "公开快照" if public else "本机看板"
     stamp = "示例时间" if demo else "更新于"
     link = '<a href="demo.html">体验示例</a>' if split and public else ""
+    favicon_ico = '<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">' if site_icons else ""
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>{title} · {now}</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="quota-generated-at" content="{now}">
 <meta name="theme-color" content="#0a111a">
+{favicon_ico}
+<link rel="icon" type="image/png" sizes="32x32" href="{favicon}">
+<link rel="apple-touch-icon" sizes="180x180" href="{mark}">
 <style>{style}</style></head><body>
-<header class="mast"><div class="brand"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true">
-<circle cx="18" cy="18" r="14" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="68 24" transform="rotate(100 18 18)"/>
-<path d="M18 18 30 6" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
-<circle cx="18" cy="18" r="4" fill="currentColor"/></svg>Quota Monitor</div>
+<header class="mast"><a class="brand" href="{home}" aria-label="Leo · Quota Monitor，返回额度概览">
+<img src="{mark}" width="34" height="34" alt="Leo" class="leo-mark">Quota Monitor</a>
 {navigation}<div class="links">{link}<a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></header>
 <header class="page-head"><h1>{heading}</h1>
 <div class="ts">{stamp} {now} · {info} · {detail}</div></header>
@@ -1613,13 +1636,15 @@ async function poll(){
             history = _history_html(public, days=30, controls=True, replacements=replacements)
             subs = _subs_html(public, replacements=replacements)
         heading = title = "AI 额度监控" + (" · DEMO" if demo else "")
-        detail = "不连接真实账号" if demo else "百分比表示已用额度"
+        detail = "离线" if demo else "百分比表示已用额度"
         content = "".join(
             f'<section id="{key}" class="local-tab">{view or "暂无记录"}</section>'
             for key, view in (("overview", overview), ("history", history), ("subscriptions", subs))
         )
     html = _dashboard_page(page=page, now=now, title=title, heading=heading,
-                           detail=detail, content=content or "暂无记录", demo=demo, public=public)
+                           detail=detail, content=content or "暂无记录", demo=demo, public=public,
+                           site_icons=bool(public and path and page != "all" and
+                                           path.resolve().parent == Path(__file__).resolve().parent / "docs"))
     if path is not None:
         path.write_text(html, encoding="utf-8")
     return html

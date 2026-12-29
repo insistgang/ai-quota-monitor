@@ -2,15 +2,17 @@
   简体中文 · <a href="./README_EN.md">English</a>
 </p>
 
-<!-- README_SYNC: source=working-tree; updated=2026-12-28 -->
+<!-- README_SYNC: source=working-tree; updated=2026-12-29 -->
 
-# AI Quota Monitor
+# <img src="./docs/apple-touch-icon.png" width="34" height="34" alt="Leo"> AI Quota Monitor
 
 [直接试用](https://insistgang.top/ai-quota-monitor/demo.html) · [额度概览](https://insistgang.top/ai-quota-monitor/) · [每日消耗](https://insistgang.top/ai-quota-monitor/history.html) · [订阅账单](https://insistgang.top/ai-quota-monitor/subscriptions.html) · [设计说明](docs/project-design.md)
 
 在一个看板里查看多个 AI 账号的主额度、5 小时窗口和重置时间。Kimi 按月显示，其他已接入来源按周显示。各窗口独立计算，可以看到哪个账号还有余量、哪个已经限流、哪些数据需要核实。
 
 [![合成示例，展示账号搜索、窗口余量、异常状态和平台筛选](docs/assets/demo-overview.png)](https://insistgang.top/ai-quota-monitor/demo.html)
+
+点击左上角的 **Leo 标识** 返回概览。点账号图标或名称查看该账号的每日消耗，点「正常可用」「快刷新 / 关注」或「限流 / 已耗尽」可直接筛选，再点一次取消。按 `/` 聚焦搜索框。公开页跨页选择只在当前标签页临时传递已脱敏的显示名，不写入链接。
 
 ## 先用示例体验
 
@@ -191,7 +193,7 @@ ai-quota-monitor/
 │   └── assets/                  # README 用的合成演示截图
 ├── examples/
 │   └── com.leo.quota-report.plist  # launchd 计划任务模板
-├── tests/                       # 项回归测试
+├── tests/                       # 回归测试
 ├── README.md / README_EN.md     # 中英文说明
 ├── ROADMAP.md                   # 进度与验证记录
 └── LICENSE

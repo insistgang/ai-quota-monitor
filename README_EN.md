@@ -2,15 +2,17 @@
   <a href="./README.md">简体中文</a> · English
 </p>
 
-<!-- README_SYNC: source=working-tree; updated=2026-12-28 -->
+<!-- README_SYNC: source=working-tree; updated=2026-12-29 -->
 
-# AI Quota Monitor
+# <img src="./docs/apple-touch-icon.png" width="34" height="34" alt="Leo"> AI Quota Monitor
 
 [Try the demo](https://insistgang.top/ai-quota-monitor/demo.html) · [Overview](https://insistgang.top/ai-quota-monitor/) · [Daily usage](https://insistgang.top/ai-quota-monitor/history.html) · [Subscriptions](https://insistgang.top/ai-quota-monitor/subscriptions.html) · [Design notes](docs/project-design.md)
 
 Check remaining quota, five-hour limits and reset times across AI accounts. The main window is monthly for Kimi and weekly for the other supported providers. The dashboard separates active limits from missing or stale data.
 
 [![Synthetic dashboard with account search, remaining quota and provider filters](docs/assets/demo-overview.png)](https://insistgang.top/ai-quota-monitor/demo.html)
+
+Select the **Leo mark** to return to the overview. Select an account icon or name to view its daily usage, or select a status total to filter the cards. Select it again to clear the filter. Press `/` to focus search. The public site passes the masked display label temporarily within the current tab and keeps it out of the URL.
 
 ## Try the example first
 
