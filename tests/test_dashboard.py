@@ -62,10 +62,27 @@ class DashboardTests(unittest.TestCase):
             html = path.read_text(encoding="utf-8")
             for expected in ('id="sourceFilter"', 'data-days="30"', 'class="ledger"',
                              'data-health="unknown"', 'data-health="limited"', 'data-health="ok"',
-                             'data-kind="month"', 'data-kind="week"', 'id="accountQuery"'):
+                             'data-kind="month"', 'data-kind="week"', 'id="accountStatus"'):
                 self.assertIn(expected, html)
+            self.assertNotIn("accountQuery", html)
+            self.assertNotIn('type="search"', html)
             self.assertNotIn("fetch(", html)
             self.assertNotIn("quota-log.csv", html)
+
+    def test_overview_summary_and_reset_windows_follow_all_cards_and_daily_data(self):
+        row = {"name": "Codex", "status": "ok", "used_pct": 25, "reset": "?"}
+        alert = {"name": "Codex", "remain": 75, "until": "1 小时后", "window_label": "周额度"}
+        with mock.patch.object(report, "_alerts", return_value=[alert]), \
+             mock.patch.object(report, "_history_html", return_value="<p>recent-days</p>"):
+            page = report.render_html([row], page="overview")
+        blocks = ['class="filter-bar"', 'class="grid account-grid"', 'recent-days',
+                  'class="summary-strip"', 'class="alertband"']
+        self.assertEqual([page.count(block) for block in blocks], [1] * len(blocks))
+        positions = [page.index(block) for block in blocks]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("还剩 75%", page)
+        self.assertNotIn("accountQuery", page)
+        self.assertNotIn('type="search"', page)
 
     def test_site_and_portable_icons_use_the_same_assets(self):
         assets = Path(report.__file__).parent / "docs"

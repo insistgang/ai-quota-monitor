@@ -1,10 +1,9 @@
 (() => {
   'use strict';
   const byId = id => document.getElementById(id);
-  const defaults = {accountQuery:'', accountOrder:'asc', accountStatus:'all'};
+  const defaults = {accountOrder:'asc', accountStatus:'all'};
   const filters = {...defaults};
   const original = new WeakMap();
-  const norm = value => value.normalize('NFKC').toLowerCase().replace(/[\s·]+/g,' ').trim();
   let platform = 'all';
 
   function percent(card, selector) {
@@ -35,22 +34,96 @@
     location.assign('history.html#account');
   }
 
+  // Small vector marks are local to the report, including the offline copy.
+  const drawings = {
+    codex:'<path transform="translate(1 1) scale(1.25)" fill="currentColor" fill-rule="evenodd" d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/>',
+    kimi:'<path d="M6 6h5.5v8.9L19.7 6h6.6L17 16l9.8 10h-7l-8.3-8.7V26H6Z"/><circle cx="24" cy="5" r="2" fill="#47e6ce"/>',
+    gemini:'<path d="M16 1C17 10 22 15 31 16 22 17 17 22 16 31 15 22 10 17 1 16 10 15 15 10 16 1Z"/><path fill="#a2eeff" d="M16 1v15H1C10 15 15 10 16 1Z"/>',
+    minimax:'<path d="M4 18v-4m6 8V9m6 17V6m6 16V10m6 8v-4" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>',
+    other:'<path d="M5 23V12m7 11V6m7 17V9m7 14v-5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>'
+  };
+  function part(tag, style, text) {
+    const node = document.createElement(tag);
+    node.className = style;
+    if (text) node.textContent = text;
+    return node;
+  }
   function wireAccount(card) {
     if (card.querySelector('.account-link')) return;
     const title = card.querySelector('.title-wrap');
-    const labels = document.createElement('span');
-    labels.className = 'title-wrap';
-    const button = document.createElement('button');
+    const name = title.querySelector('.name');
+    const badge = title.querySelector('.pbadge').textContent;
+    const raw = name.textContent;
+    const button = part('button','account-link');
     button.type = 'button';
-    button.className = 'account-link';
-    button.title = '查看这个账号的每日消耗';
-    button.setAttribute('aria-label', '查看每日消耗 · ' + title.querySelector('.name').textContent);
-    button.innerHTML = '<span class="person" aria-hidden="true"><svg viewBox="0 0 24 24">' +
-      '<circle cx="12" cy="8" r="3.6"/><path d="M4.8 20c.4-3.8 3.1-6 7.2-6s6.8 2.2 7.2 6"/>' +
-      '</svg></span>';
-    labels.append(...title.childNodes);
+    button.title = badge + ' · 查看每日消耗';
+    button.setAttribute('aria-label','查看每日消耗 · ' + raw);
+    const icon = part('span','provider-icon');
+    icon.innerHTML = '<svg aria-hidden="true" viewBox="0 0 32 32">' +
+      (drawings[card.dataset.provider] || drawings.other) + '</svg>';
+    const labels = part('span','title-wrap');
+    const split = raw.lastIndexOf(' · ');
+    if (split > 0) {
+      name.replaceChildren(part('span','product',raw.slice(0,split)),part('span','separator',' · '),
+        part('span','alias',raw.slice(split+3)));
+    } else {
+      name.classList.add('product');
+    }
+    labels.append(name);
+    if (split < 0) labels.append(part('span','alias',badge.split(' · ').at(-1)));
+    button.append(icon,labels);
     title.replaceWith(button);
-    button.append(labels);
+
+    const percentText = card.querySelector('.pct');
+    if (!percentText) return;
+    const win = card.querySelector('.win-label');
+    const main = card.querySelector(':scope > .bar');
+    const reset = card.querySelector('.main-meta');
+    const remainder = card.querySelector('.remain');
+    const ring = part('div','dial');
+    const rawLabel = win.textContent;
+    const label = rawLabel.includes('月窗口') ? '本月' : rawLabel.includes('周窗口') ? '本周' : '5h';
+    win.title = rawLabel;
+    win.textContent = label + '已用';
+    const used = main.querySelector('.fill').style.width;
+    ring.style.setProperty('--used',used);
+    ring.append(percentText, win);
+    const side = part('div','windows');
+    const primary = part('div','primary-line');
+    remainder.textContent = remainder.textContent.replace(/^剩 */, '') || '—';
+    primary.append(part('span','window-title',label + '剩余'),remainder);
+    side.append(primary,reset);
+    let explanation;
+    const secondary = card.querySelector('.sub-box');
+    if (secondary) {
+      const caption = secondary.querySelector('.sub');
+      if (caption && !secondary.classList.contains('single-win')) {
+        caption.title = caption.textContent;
+        caption.textContent = caption.textContent === '⚡ 5h 限流窗' ? '5h 已用' : caption.textContent.replace(/^⚡ /,'');
+      }
+      if (secondary.classList.contains('single-win') && card.querySelector(':scope > .meta.dim')) {
+        explanation = secondary.querySelector('.meta');
+        if (caption) caption.textContent = caption.textContent.replace('♾️ ', '').replace('Pro 套餐 · 独立周配额池','Pro · 独立周配额');
+      }
+      side.append(secondary);
+    } else {
+      side.append(part('p','unknown-window','5h 窗口暂无有效数据'));
+    }
+    const body = part('div','usage');
+    body.append(ring,side);
+    card.querySelector('.stat-row').replaceWith(body);
+    main.remove();
+    const note = card.querySelector(':scope > .meta.dim');
+    if (note) {
+      const details = part('details','source-note');
+      const summary = part('summary','source-toggle');
+      const stamp = note.textContent.match(/数据\s+\d\d-\d\d\s+\d\d:\d\d/);
+      summary.append(part('span','source-name',note.textContent.split(' · ')[0]),
+        part('span','source-date',stamp ? stamp[0] : '详情'));
+      note.replaceWith(details);
+      details.append(summary,note);
+      if (explanation) details.append(explanation);
+    }
   }
 
   function wireSummary(grid) {
@@ -73,15 +146,15 @@
         button.append(...item.childNodes);
         item.replaceWith(button);
       }
-      button.setAttribute('aria-pressed',String(platform === 'all' && !filters.accountQuery &&
+      button.setAttribute('aria-pressed',String(platform === 'all' &&
         filters.accountStatus === key));
     }
   }
 
-  // The renderer can replace the whole overview while the user is typing.
+  // Reapply live filters after the hourly snapshot replaces the dashboard.
   function apply() {
     const grid = document.querySelector('.account-grid');
-    if (!grid || !byId('accountQuery')) return;
+    if (!grid || !byId('accountStatus')) return;
     const pills = [...document.querySelectorAll('.filter-bar [data-filter]')];
     if (!pills.some(button => button.dataset.filter === platform)) platform = 'all';
     wireSummary(grid);
@@ -93,7 +166,6 @@
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
-    const query = norm(filters.accountQuery);
     const order = filters.accountOrder;
     const cards = [...grid.querySelectorAll('.card[data-provider]')];
     let count = 0;
@@ -101,16 +173,15 @@
       wireAccount(card);
       if (!original.has(card)) original.set(card,i);
       const provider = card.dataset.provider === 'argon' ? 'gemini' : card.dataset.provider;
-      const source = norm(card.querySelector('.name').textContent + ' ' + card.querySelector('.pbadge').textContent + ' ' + provider);
       const match = platform === 'all' || (platform === 'attn' ? card.dataset.state === 'attn' : provider === platform);
-      card.hidden = !(match && source.includes(query) && matchesStatus(card.dataset.health,filters.accountStatus));
+      card.hidden = !(match && matchesStatus(card.dataset.health,filters.accountStatus));
       if (!card.hidden) count++;
     }
     const key = card => {
       if (card.dataset.health === 'unknown') return null;
       if (order === 'short') {
         return percent(card,'.sub-pct') ??
-          (card.querySelector('.win-label')?.textContent.includes('周期配额') ? percent(card,'.pct') : null);
+          (card.querySelector('.win-label')?.title.includes('周期配额') ? percent(card,'.pct') : null);
       }
       return percent(card,'.remain');
     };
@@ -136,28 +207,22 @@
     const pill = event.target.closest('.filter-bar [data-filter]');
     if (summary) {
       platform = 'all';
-      filters.accountQuery = '';
       filters.accountStatus = summary.getAttribute('aria-pressed') === 'true' ? 'all' : summary.dataset.summary;
     } else if (pill) platform = pill.dataset.filter;
-    else if (event.target.id === 'accountReset') {
+    else if (event.target.closest('#accountReset')) {
       platform = 'all';
       Object.assign(filters, defaults);
     } else return;
     apply();
+    if (summary) {
+      document.querySelector('.toolbar').scrollIntoView({block:'start'});
+      byId('accountStatus').focus({preventScroll:true});
+    }
   });
   document.addEventListener('input', event => {
     if (!Object.hasOwn(filters,event.target.id)) return;
     filters[event.target.id] = event.target.value;
     apply();
-  });
-  document.addEventListener('keydown', event => {
-    const input = byId('accountQuery');
-    if (!input?.getClientRects().length || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key === '/' && !event.target.matches('input,select,textarea,[contenteditable]')) {
-      event.preventDefault();
-      input.focus();
-      input.select();
-    }
   });
   window.__applyOverviewFilter = apply;
   apply();

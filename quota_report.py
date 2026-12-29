@@ -1413,7 +1413,6 @@ def _freshness_html(now: str, *, auto_update: bool = False) -> str:
         const scrollY=window.scrollY;
         const active=document.activeElement;
         const restore=content.contains(active) ? active.id : '';
-        const cursor=restore==='accountQuery' ? [active.selectionStart,active.selectionEnd] : null;
         content.replaceChildren(...replacement.childNodes);
         document.querySelector('.ts').textContent=timestamp.textContent;
         document.title=updated.title;
@@ -1425,7 +1424,6 @@ def _freshness_html(now: str, *, auto_update: bool = False) -> str:
         const control=restore && document.getElementById(restore);
         if(control) {{
           control.focus({{preventScroll:true}});
-          if(cursor) control.setSelectionRange(...cursor);
         }}
         window.scrollTo(0,scrollY);
       }}else{{
@@ -1446,10 +1444,8 @@ def _freshness_html(now: str, *, auto_update: bool = False) -> str:
 
 
 def _account_tools() -> str:
-    """Use only the already visible card text for client-side account queries."""
+    """Leave room for provider filters and preserve the original sorting controls."""
     return """<div class="account-tools">
-<label class="query-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16l5 5"/></svg>
-<input type="search" id="accountQuery" aria-label="搜索账号或平台" placeholder="搜索账号或平台" autocomplete="off"></label>
 <select id="accountStatus" aria-label="按状态筛选">
 <option value="all">全部状态</option><option value="ok">正常</option>
 <option value="low">余量偏低</option><option value="soon">临近重置</option>
@@ -1457,8 +1453,7 @@ def _account_tools() -> str:
 <select id="accountOrder" aria-label="排列顺序">
 <option value="asc">剩余从低到高</option><option value="desc">剩余从高到低</option>
 <option value="short">5h 已用优先</option><option value="name">按账号名称</option></select>
-<button type="button" id="accountReset">重置</button></div>
-<div id="matchInfo" role="status"></div>"""
+<button type="button" id="accountReset" title="重置筛选和排序"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></svg>重置</button></div>"""
 
 
 def _overview_filter_bar(visible_rows: list[dict], alerts: list[dict]) -> str:
@@ -1491,7 +1486,30 @@ def _overview_filter_bar(visible_rows: list[dict], alerts: list[dict]) -> str:
             buttons.append(
                 f'<button type="button" class="filter-pill" data-filter="{key}">{label} ({counts[key]})</button>'
             )
-    return _account_tools() + f'<div class="filter-bar" role="toolbar" aria-label="按模型筛选">{"".join(buttons)}</div>'
+    return _toolbar(f'<div class="filter-bar" role="toolbar" aria-label="按模型筛选">{"".join(buttons)}</div>')
+
+
+def _toolbar(providers: str) -> str:
+    """Keep all non-search filters available above the account list."""
+    return (f'<div class="toolbar">{providers}{_account_tools()}</div>'
+            '<div id="matchInfo" role="status" hidden></div>')
+
+
+def _overview_footer(summary: str, alerts: str) -> str:
+    """Place both full-account panels at the end of the overview."""
+    if not summary and not alerts:
+        return ""
+    return (
+        '<section class="overview-footer" aria-label="全部账号概况">'
+        '<div class="summary-heading"><h2>统计总览</h2><span>全部账号</span></div>'
+        f'{summary}{alerts}</section>'
+    )
+
+
+def _recent_block(history: str) -> str:
+    """Keep the latest daily details available just before the overall statistics."""
+    return f'<section class="recent">{history}</section>' if history else ""
+
 
 
 def _asset(name: str) -> str:
@@ -1521,7 +1539,7 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
         '<a href="#subscriptions">订阅账单</a></nav>'
     )
     freshness = _freshness_html(now, auto_update=page == "overview") if split else ""
-    scripts = []
+    scripts = [_asset("interface.js")]
     style = _asset("page.css")
     if page in ("all", "overview"):
         scripts.append(_asset("overview.js"))
@@ -1540,14 +1558,14 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>{title} · {now}</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="quota-generated-at" content="{now}">
-<meta name="theme-color" content="#0a111a">
+<meta name="theme-color" content="#f5f7fb">
 {favicon_ico}
 <link rel="icon" type="image/png" sizes="32x32" href="{favicon}">
 <link rel="apple-touch-icon" sizes="180x180" href="{mark}">
 <style>{style}</style></head><body>
-<header class="mast"><a class="brand" href="{home}" aria-label="Leo · Quota Monitor，返回额度概览">
-<img src="{mark}" width="34" height="34" alt="Leo" class="leo-mark">Quota Monitor</a>
-{navigation}<div class="links">{link}<a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></header>
+<div class="mast-bg"><header class="mast"><a class="brand" href="{home}" aria-label="Leo · Quota Monitor，返回额度概览">
+<img src="{mark}" width="34" height="34" alt="Leo" class="leo-mark"><span>Quota Monitor</span></a>
+{navigation}<div class="links">{link}<a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a><button class="theme-button" type="button" title="切换主题" aria-label="切换主题"></button></div></header></div>
 <header class="page-head"><h1>{heading}</h1>
 <div class="ts">{stamp} {now} · {info} · {detail}</div></header>
 <main id="quotaContent">{content}</main>
@@ -1609,15 +1627,15 @@ async function poll(){
 }
 </script>""" if live else ""
         overview = (
-            f'{live_ui}{summary_strip}{banner}{filter_bar}'
+            f'{live_ui}{filter_bar}'
             f'<div class="grid account-grid">{cards}</div>'
         )
 
     if page == "overview":
         heading = title = "AI 额度监控"
         detail = "百分比表示已用额度"
-        content = overview + _history_html(public, days=2, more_href="history.html",
-                                           replacements=replacements)
+        recent = _history_html(public, days=2, more_href="history.html", replacements=replacements)
+        content = overview + _recent_block(recent) + _overview_footer(summary_strip, banner)
     elif page == "history":
         heading = "每日消耗"
         title = "每日消耗 · AI 额度监控"
@@ -1637,6 +1655,7 @@ async function poll(){
             subs = _subs_html(public, replacements=replacements)
         heading = title = "AI 额度监控" + (" · DEMO" if demo else "")
         detail = "离线" if demo else "百分比表示已用额度"
+        overview += _overview_footer(summary_strip, banner)
         content = "".join(
             f'<section id="{key}" class="local-tab">{view or "暂无记录"}</section>'
             for key, view in (("overview", overview), ("history", history), ("subscriptions", subs))

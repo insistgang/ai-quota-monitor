@@ -23,7 +23,7 @@ for (const width of [320,390,768,1360]) {
     assert.equal(await count(),6);
     await fit();
     assert.equal(await page.locator('.leo-mark').evaluate(img=>img.naturalWidth),180);
-    assert.equal(await page.locator('.person').count(),6);
+    assert.equal(await page.locator('.provider-icon').count(),6);
     assert.ok((await page.getAttribute('link[rel=icon]','href')).startsWith('data:image/png;base64,'));
     for (const [key, expected] of [['ok',2],['watch',3],['limited',1],['all',6]]) {
       const shortcut = page.locator('[data-summary="' + key + '"]');
@@ -32,14 +32,16 @@ for (const width of [320,390,768,1360]) {
       assert.equal(await shortcut.getAttribute('aria-pressed'),'true');
     }
     await page.keyboard.press('/');
-    assert.equal(await page.evaluate(()=>document.activeElement.id),'accountQuery');
+    assert.equal(await page.locator('input[type=search],#accountQuery').count(),0);
+    assert.equal(await page.locator('.dial').count(),5);
+    assert.ok(await page.evaluate(() => document.querySelector('.account-grid').getBoundingClientRect().bottom <= document.querySelector('.summary-strip').getBoundingClientRect().top));
     await page.click('[data-filter="codex"]');
     assert.equal(await count(),2);
     await page.selectOption('#accountOrder','desc');
     assert.match(await page.locator('.card:visible .name').first().innerText(),/Demo B/);
-    await page.fill('#accountQuery','DEMO　A');
+    await page.selectOption('#accountStatus','low');
     assert.equal(await count(),1);
-    await page.locator('.card:visible .person').click();
+    await page.locator('.card:visible .provider-icon').click();
     await page.waitForSelector('#history:visible');
     assert.equal(await page.inputValue('#sourceFilter'),'Codex · Demo A');
     assert.match(await page.innerText('h1'),/每日消耗/);

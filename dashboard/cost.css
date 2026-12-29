@@ -153,3 +153,7 @@
   .cost-view__table td {font-size:12px}
   .cost-view__table td.cost-view__date {font-size:11px}
 }
+:root:not([data-theme=dark]) .cost-view {background:var(--panel);box-shadow:var(--shadow)}
+:root:not([data-theme=dark]) :is(.cost-view__picker,.cost-view__total,.cost-view__table th) {background:var(--soft)}
+:root:not([data-theme=dark]) :is(.cost-view__amount,.cost-view__total--debit .cost-view__total-value,.cost-view__total--unknown .cost-view__total-value) {color:var(--body)}
+:root:not([data-theme=dark]) :is(.cost-view__amount--offset,.cost-view__amount--gift) {color:var(--good)}

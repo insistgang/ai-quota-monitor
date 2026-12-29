@@ -35,7 +35,7 @@
   const tools = source.closest('.history-tools');
   const emptyBox = byId('historyEmpty');
   const ranges = [...tools.querySelectorAll('[data-days]')];
-  const days = [...document.querySelectorAll('.hday[data-day-index]')].map(day => ({
+  const days = [...(byId('history') || document).querySelectorAll('.hday[data-day-index]')].map(day => ({
     day, date:day.dataset.date, index:Number(day.dataset.dayIndex),
     rows:[...day.querySelectorAll('.hrow[data-source]')].map(row => {
       const text = row.querySelector('.hval')?.textContent || '';

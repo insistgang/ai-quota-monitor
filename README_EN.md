@@ -10,9 +10,9 @@
 
 Check remaining quota, five-hour limits and reset times across AI accounts. The main window is monthly for Kimi and weekly for the other supported providers. The dashboard separates active limits from missing or stale data.
 
-[![Synthetic dashboard with account search, remaining quota and provider filters](docs/assets/demo-overview.png)](https://insistgang.top/ai-quota-monitor/demo.html)
+[![Synthetic dashboard with usage rings, remaining quota and provider filters](docs/assets/demo-overview.png)](https://insistgang.top/ai-quota-monitor/demo.html)
 
-Select the **Leo mark** to return to the overview. Select an account icon or name to view its daily usage, or select a status total to filter the cards. Select it again to clear the filter. Press `/` to focus search. The public site passes the masked display label temporarily within the current tab and keeps it out of the URL.
+Select the **Leo mark** to return to the overview. Select an account icon or name to view its daily usage, or select a status total to filter the cards. Select it again to clear the filter. Account totals and reset reminders follow the cards. The public site passes the masked display label temporarily within the current tab and keeps it out of the URL.
 
 ## Try the example first
 
@@ -20,7 +20,7 @@ The [interactive demo](https://insistgang.top/ai-quota-monitor/demo.html) contai
 
 | Question | Try this |
 | --- | --- |
-| Which account has room left? | Select Codex, sort by remaining quota descending and search for Demo A. |
+| Which account has room left? | Select Codex, sort by remaining quota descending and select 余量偏低 to see Demo A. |
 | Can a short window run out first? | Reset the filters and select 限流或耗尽. The example Kimi account still has monthly quota but its five-hour window is full. |
 | Why is a date empty? | In 每日消耗, select an account and inspect the gray slot for a missing day. |
 | Why is net spend lower? | Select 2026-12 in 订阅账单. The sample records CNY 129 in charges and CNY 19 in offsets, giving CNY 110 net. |
