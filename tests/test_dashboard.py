@@ -91,6 +91,10 @@ class DashboardTests(unittest.TestCase):
                 page=page, now="2026-12-27 12:00", title="Test", heading="Example",
                 detail="Sample", content="", demo=False, public=True, site_icons=True)
             self.assertIn('class="brand" href="index.html"', site)
+            self.assertIn('data-theme="dark"', site)
+            self.assertNotIn('体验示例', site)
+            self.assertNotIn('href="demo.html"', site)
+            self.assertIn('class="theme-button"', site)
             self.assertIn('href="favicon-32.png"', site)
             self.assertIn('rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png"', site)
             self.assertIn('src="apple-touch-icon.png"', site)

@@ -19,6 +19,15 @@ for (const width of [320,390,768,1360]) {
       [...document.querySelectorAll('.cost-view__table-wrap, .card, .summary-strip, .trend')]
         .every(el=>el.scrollWidth <= el.clientWidth+1)));
     await page.goto(pathToFileURL(path.resolve(__dirname,'../docs/demo.html')).href);
+    const theme = () => page.getAttribute('html', 'data-theme');
+    assert.equal(await theme(), 'dark');
+    assert.equal(await page.locator('.links a[href="demo.html"]').count(), 0);
+    await page.click('.theme-button');
+    assert.equal(await theme(), 'light');
+    await page.reload();
+    assert.equal(await theme(), 'light');
+    await page.click('.theme-button');
+    assert.equal(await theme(), 'dark');
     const count = () => page.locator('.account-grid .card:visible').count();
     assert.equal(await count(),6);
     await fit();

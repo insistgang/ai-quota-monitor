@@ -1,7 +1,35 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<!doctype html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">
 <title>AI 额度监控 · 2026-12-29 23:30</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="quota-generated-at" content="2026-12-29 23:30">
-<meta name="theme-color" content="#f5f7fb">
+<meta name="theme-color" content="#101521">
+<script>(() => {
+  'use strict';
+  const root = document.documentElement;
+  const themeKey = 'quota:theme';
+  // Resolve the theme before the first paint, even in a standalone file.
+  let initial = true;
+  try { initial = localStorage.getItem(themeKey) !== 'light'; } catch { /* dark fallback */ }
+  function setTheme(dark) {
+    const toggle = document.querySelector('.theme-button');
+    root.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]').content = dark ? '#101521' : '#f5f7fb';
+    if (!toggle) return;
+    toggle.title = dark ? '切换到浅色' : '切换到深色';
+    toggle.setAttribute('aria-label',toggle.title);
+    toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (dark
+      ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>'
+      : '<path d="M20.7 13A9 9 0 0 1 11 3.3 8.8 8.8 0 1 0 20.7 13Z"/>') + '</svg>';
+  }
+  setTheme(initial);
+  document.addEventListener('DOMContentLoaded', () => {
+    setTheme(initial);
+    document.querySelector('.theme-button').addEventListener('click', () => {
+      setTheme(root.dataset.theme !== 'dark');
+      try { localStorage.setItem(themeKey,root.dataset.theme); } catch { /* keep this page usable */ }
+    });
+  }, {once:true});
+})();
+</script>
 <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
@@ -296,7 +324,7 @@ button.kpi:is(:hover,[aria-pressed=true]) .kpi-label{color:var(--accent)}
 </style></head><body>
 <div class="mast-bg"><header class="mast"><a class="brand" href="index.html" aria-label="Leo · Quota Monitor，返回额度概览">
 <img src="apple-touch-icon.png" width="34" height="34" alt="Leo" class="leo-mark"><span>Quota Monitor</span></a>
-<nav class="nav" aria-label="页面导航"><a href="index.html" class="active" aria-current="page">额度概览</a><a href="history.html">每日消耗</a><a href="subscriptions.html">订阅账单</a></nav><div class="links"><a href="demo.html">体验示例</a><a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a><button class="theme-button" type="button" title="切换主题" aria-label="切换主题"></button></div></header></div>
+<nav class="nav" aria-label="页面导航"><a href="index.html" class="active" aria-current="page">额度概览</a><a href="history.html">每日消耗</a><a href="subscriptions.html">订阅账单</a></nav><div class="links"><a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a><button class="theme-button" type="button" title="切换主题" aria-label="切换主题"></button></div></header></div>
 <header class="page-head"><h1>AI 额度监控</h1>
 <div class="ts">更新于 2026-12-29 23:30 · 公开快照 · 百分比表示已用额度</div></header>
 <main id="quotaContent"><div class="toolbar"><div class="filter-bar" role="toolbar" aria-label="按模型筛选"><button type="button" class="filter-pill active" data-filter="all">全部 (9)</button><button type="button" class="filter-pill warn" data-filter="attn">全部提醒 (7)</button><button type="button" class="filter-pill" data-filter="codex">Codex (3)</button><button type="button" class="filter-pill" data-filter="kimi">Kimi (2)</button><button type="button" class="filter-pill" data-filter="gemini">Gemini (3)</button><button type="button" class="filter-pill" data-filter="minimax">MiniMax (1)</button></div><div class="account-tools">
@@ -439,29 +467,6 @@ button.kpi:is(:hover,[aria-pressed=true]) .kpi-label{color:var(--accent)}
 })();
 </script>
 <script>(() => {
-  'use strict';
-  const root = document.documentElement;
-  const toggle = document.querySelector('.theme-button');
-  const themeKey = 'quota:theme';
-  function setTheme(dark) {
-    root.dataset.theme = dark ? 'dark' : 'light';
-    toggle.title = dark ? '切换到浅色' : '切换到深色';
-    toggle.setAttribute('aria-label',toggle.title);
-    toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (dark
-      ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/>'
-      : '<path d="M20.7 13A9 9 0 0 1 11 3.3 8.8 8.8 0 1 0 20.7 13Z"/>') + '</svg>';
-    document.querySelector('meta[name="theme-color"]').content = dark ? '#101521' : '#f5f7fb';
-  }
-  let initial = false;
-  try { initial = localStorage.getItem(themeKey) === 'dark'; } catch { /* storage is optional */ }
-  setTheme(initial);
-  toggle.addEventListener('click', () => {
-    setTheme(root.dataset.theme !== 'dark');
-    try { localStorage.setItem(themeKey,root.dataset.theme); } catch { /* keep this page usable */ }
-  });
-})();
-
-(() => {
   'use strict';
   const byId = id => document.getElementById(id);
   const defaults = {accountOrder:'asc', accountStatus:'all'};

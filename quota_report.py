@@ -1539,7 +1539,8 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
         '<a href="#subscriptions">订阅账单</a></nav>'
     )
     freshness = _freshness_html(now, auto_update=page == "overview") if split else ""
-    scripts = [_asset("interface.js")]
+    interface = _asset("interface.js")
+    scripts = []
     style = _asset("page.css")
     if page in ("all", "overview"):
         scripts.append(_asset("overview.js"))
@@ -1553,19 +1554,19 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
     script = "\n".join(scripts)
     info = "合成数据" if demo else "公开快照" if public else "本机看板"
     stamp = "示例时间" if demo else "更新于"
-    link = '<a href="demo.html">体验示例</a>' if split and public else ""
     favicon_ico = '<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">' if site_icons else ""
-    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    return f"""<!doctype html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">
 <title>{title} · {now}</title><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="quota-generated-at" content="{now}">
-<meta name="theme-color" content="#f5f7fb">
+<meta name="theme-color" content="#101521">
+<script>{interface}</script>
 {favicon_ico}
 <link rel="icon" type="image/png" sizes="32x32" href="{favicon}">
 <link rel="apple-touch-icon" sizes="180x180" href="{mark}">
 <style>{style}</style></head><body>
 <div class="mast-bg"><header class="mast"><a class="brand" href="{home}" aria-label="Leo · Quota Monitor，返回额度概览">
 <img src="{mark}" width="34" height="34" alt="Leo" class="leo-mark"><span>Quota Monitor</span></a>
-{navigation}<div class="links">{link}<a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a><button class="theme-button" type="button" title="切换主题" aria-label="切换主题"></button></div></header></div>
+{navigation}<div class="links"><a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a><button class="theme-button" type="button" title="切换主题" aria-label="切换主题"></button></div></header></div>
 <header class="page-head"><h1>{heading}</h1>
 <div class="ts">{stamp} {now} · {info} · {detail}</div></header>
 <main id="quotaContent">{content}</main>
