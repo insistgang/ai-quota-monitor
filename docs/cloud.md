@@ -41,7 +41,7 @@ OPS 总台的额度摘要通过 `/feed-cache/f/quota` 获取最近一次采集�
 - 账单来源是云端 `subscriptions.md`。迁移只带入页面使用的订阅、台账、汇总、非 AI 续费和授权展示的预存信息，迁移时核对脱敏后的订阅页与原结果一致。以后在服务器更新此文件和所需脱敏映射。Mac 上的财务笔记不会自动覆盖云端。
 - Nginx 的 HTTPS 路径 `/ai-quota-monitor/` 继承 OPS 的登录校验。网页服务只接收 `/run/ai-quota-monitor.sock` 的请求，未开放新的公网端口。网页只能读取三页、匿名统计和刷新状态。刷新要求同源 POST、固定请求头和空 JSON 对象，不能传入账号、脚本或目标地址。
 - `cloud_server.py` 的服务循环按 `Asia/Shanghai` 判断最近的整小时半点。systemd 负责进程自启与重启。只开启 socket 无法保证无访客时准点采集，`ai-quota-monitor.service` 和 `ai-quota-monitor.socket` 都必须启用。重启后只补当前遗漏时段，不回填离线期间的虚拟用量。
-- 旧 GitHub Pages 作为公开镜像。云端发布不调用 Git、不修改旧 Pages，也不向浏览器提供 SSH、API Key 或原始账号文件。每批发布在 `pages/<release>/mirror/` 额外渲染一份脱敏三页：同一时戳、无同源刷新控件，页顶指向云端看板。镜像页只经 `cloud_client.py --server mirror`（SSH 只读导出）读取。
+- 旧 GitHub Pages 作为公开镜像。云端发布服务本身不调用 Git、不修改旧 Pages，也不向浏览器提供 SSH、API Key 或原始账号文件。每批发布在 `pages/<release>/mirror/` 额外渲染一份脱敏三页（同一时戳、无同源刷新控件）。
 
 ### 公开镜像同步（旧 GitHub Pages）
 

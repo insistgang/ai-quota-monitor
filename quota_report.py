@@ -1530,23 +1530,6 @@ def _mark_url(filename: str, *, embedded: bool) -> str:
     return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
 
 
-CLOUD_SITE_URL = "https://ops.insistgang.top/ai-quota-monitor/"
-PAGE_FILES = {"overview": "index.html", "history": "history.html", "subscriptions": "subscriptions.html"}
-
-
-def _mirror_notice(page: str) -> str:
-    """公开镜像页顶部指向云端看板的入口，镜像本身不提供刷新接口。"""
-    href = CLOUD_SITE_URL + ("" if page == "overview" else PAGE_FILES[page])
-    return (
-        '<div class="mirror-note" style="margin:14px 0 0;padding:10px 14px;'
-        'border:1px solid rgba(255,255,255,.14);border-radius:12px;font-size:12.5px;'
-        'line-height:1.6;color:#c9d1d9;background:rgba(56,139,253,.08)">'
-        '本页是云端每日快照的公开镜像，内容随云端发布同步。实时额度与手动刷新请到'
-        f'<a href="{href}" target="_blank" rel="noopener noreferrer" style="color:#58a6ff">'
-        '云端看板（需登录）↗</a>。</div>'
-    )
-
-
 def _dashboard_page(*, page: str, now: str, title: str, heading: str,
                     detail: str, content: str, demo: bool, public: bool,
                     site_icons: bool = False, cloud: bool = False,
@@ -1556,7 +1539,6 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
     home = "index.html" if split else "#overview"
     mark = _mark_url("apple-touch-icon.png", embedded=not site_icons)
     favicon = _mark_url("favicon-32.png", embedded=not site_icons)
-    notice = _mirror_notice(page) if mirror else ""
     navigation = _nav_html(page) if split else (
         '<nav class="nav" aria-label="页面导航">'
         '<a href="#overview">额度概览</a><a href="#history">每日消耗</a>'
@@ -1598,7 +1580,7 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
 {navigation}<div class="links"><a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a><button class="theme-button" type="button" title="切换主题" aria-label="切换主题"></button></div></header></div>
 <header class="page-head"><h1>{heading}</h1>
 <div class="ts">{stamp} {now} · {info} · {detail}</div></header>
-{notice}<main id="quotaContent">{content}</main>
+<main id="quotaContent">{content}</main>
 {freshness}
 <script>{script}</script>
 </body></html>"""

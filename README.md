@@ -29,7 +29,7 @@
 
 ## 旧地址公开镜像
 
-云端每批发布同时渲染一份**公开镜像**（同样脱敏、同一发布时戳，不含同源刷新控件，页顶指向云端看板）。Mac 上的 `com.leo.quota-mirror` 定时任务每小时第 45 分取回当前批次，写回仓库 `docs/` 三页，有变化才提交并推送 GitHub Pages。安装与手动同步：
+云端每批发布同时渲染一份**公开镜像**（同样脱敏、同一发布时戳，不含同源刷新控件），由阿里云独立 systemd 单元自动直推到 GitHub Pages `docs/` 三页。Mac 关机不影响同步；若需手动同步仍可执行 `quota-mirror`。
 
 ```bash
 bash scripts/install-mirror-launchd.sh   # 先安装每小时任务

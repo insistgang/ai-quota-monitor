@@ -275,7 +275,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertNotIn("quotaRefresh", page)
             self.assertNotIn("checkLatest()", page)
             self.assertIn(result["published_at"], page)
-            self.assertIn("ops.insistgang.top/ai-quota-monitor/", page)
+            self.assertNotIn("mirror-note", page)
             self.assertNotIn("person1@", page)
             self.assertNotIn("Private label", page)
             # 同一批次、同一发布时戳
