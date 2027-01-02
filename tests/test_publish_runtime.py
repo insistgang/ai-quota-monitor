@@ -147,6 +147,83 @@ class LaunchdEntrypointTests(unittest.TestCase):
             )
 
 
+class MirrorTests(unittest.TestCase):
+    STAMP = "2027-01-02 08:30:08"
+
+    def _repo(self, tmp: str) -> Path:
+        repo = Path(tmp)
+        (repo / "docs").mkdir()
+        for name in ("index.html", "history.html", "subscriptions.html"):
+            (repo / "docs" / name).write_text("old", encoding="utf-8")
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "config", "user.name", "Quota Test")
+        _git(repo, "config", "user.email", "quota@example.invalid")
+        _git(repo, "add", "--", "docs")
+        _git(repo, "commit", "-q", "-m", "initial")
+        return repo
+
+    def _payload(self) -> dict:
+        pages = {
+            name: f'<html><meta name="quota-generated-at" content="{self.STAMP}">{name}</html>'
+            for name in ("index.html", "history.html", "subscriptions.html")
+        }
+        return {"release": "a" * 32, "published_at": self.STAMP, "pages": pages}
+
+    def test_mirror_writes_cloud_pages_and_commits_only_the_three_files(self):
+        import cloud_client
+
+        publish_runtime = _load_publish_runtime()
+        payload = self._payload()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo(tmp)
+            (repo / "notes.txt").write_text("dirty\n", encoding="utf-8")
+            with patch.object(cloud_client, "fetch_mirror", return_value=payload), \
+                    patch.object(publish_runtime, "_push_with_retries") as push:
+                changed = publish_runtime.mirror(repo)
+            self.assertTrue(changed)
+            push.assert_called_once()
+            self.assertEqual(
+                _git(repo, "show", "--pretty=format:", "--name-only", "HEAD").stdout.splitlines(),
+                ["docs/history.html", "docs/index.html", "docs/subscriptions.html"],
+            )
+            self.assertEqual(
+                _git(repo, "log", "-1", "--pretty=%s").stdout.strip(),
+                "chore: 每日额度快照 2027-01-02_0830",
+            )
+            self.assertEqual(_git(repo, "status", "--porcelain").stdout.strip(), "?? notes.txt")
+            for name, page in payload["pages"].items():
+                self.assertEqual((repo / "docs" / name).read_text(encoding="utf-8"), page)
+            with patch.object(cloud_client, "fetch_mirror", return_value=payload), \
+                    patch.object(publish_runtime, "_push_with_retries") as again:
+                self.assertFalse(publish_runtime.mirror(repo))
+            again.assert_not_called()
+            self.assertEqual(_git(repo, "rev-list", "--count", "HEAD").stdout.strip(), "2")
+
+    def test_mirror_rejects_a_publication_time_that_is_not_a_cloud_stamp(self):
+        import cloud_client
+
+        publish_runtime = _load_publish_runtime()
+        payload = {**self._payload(), "published_at": "2027-01-02 08:30"}
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._repo(tmp)
+            with patch.object(cloud_client, "fetch_mirror", return_value=payload):
+                with self.assertRaises(ValueError):
+                    publish_runtime.mirror(repo)
+            self.assertEqual(_git(repo, "rev-list", "--count", "HEAD").stdout.strip(), "1")
+
+    def test_mirror_launchd_template_is_hourly_and_tcc_safe(self):
+        plist = REPO_ROOT / "examples" / "com.leo.quota-mirror.plist"
+        self.assertTrue(plist.is_file(), "缺少公开镜像 launchd 配置模板")
+        config = plistlib.loads(plist.read_bytes())
+        self.assertEqual(config["Label"], "com.leo.quota-mirror")
+        schedule = config["StartCalendarInterval"]
+        self.assertEqual(sorted(entry["Hour"] for entry in schedule), list(range(24)))
+        self.assertEqual({entry["Minute"] for entry in schedule}, {45})
+        self.assertEqual(config["ProgramArguments"][-1], "/Users/YOURNAME/.local/bin/quota-mirror")
+        for key in ("StandardOutPath", "StandardErrorPath"):
+            self.assertNotIn("/Documents/", config[key])
+
+
 class PublishRuntimeTests(unittest.TestCase):
     def setUp(self):
         stderr = patch("sys.stderr", new_callable=io.StringIO)

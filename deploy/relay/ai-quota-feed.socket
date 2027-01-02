@@ -1,0 +1,13 @@
+[Unit]
+Description=Private Sub2API quota feed
+
+[Socket]
+ListenStream=/run/ai-quota-feed.sock
+SocketUser=ai-quota-feed
+SocketMode=0600
+Accept=yes
+MaxConnections=1
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

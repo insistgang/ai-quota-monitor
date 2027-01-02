@@ -8,8 +8,6 @@ the helper never implements credential refresh, model-generation, or reset calls
 
 import base64
 import datetime as dt
-import hashlib
-import hmac
 import json
 import math
 import subprocess
@@ -28,7 +26,6 @@ MAX_RESPONSE_BYTES = 1 << 20
 MAX_WORKERS = 4
 SQL_TIMEOUT_SECONDS = 10
 HTTP_TIMEOUT_SECONDS = 30
-SUB2API_BASE_URL = "http://127.0.0.1:8080"
 OPENAI_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 # Kimi 额度直接向官方接口读取：Sub2API 只保管账号凭据，不再做额度口径转换。
 KIMI_USAGES_HOST = "https://api.kimi.com"
@@ -39,17 +36,6 @@ MINIMAX_ALLOWED_HOSTS = {
     "api.minimaxi.com", "api.minimax.io", "www.minimax.cn", "www.minimax.io",
 }
 
-_JWT_SECRET_SQL = (
-    "SELECT json_build_object('value', value) "
-    "FROM security_secrets WHERE key='jwt_secret';"
-)
-_ADMIN_SQL = (
-    "SELECT json_build_object('id', id, 'email', email, 'password_hash', password_hash) "
-    "FROM users WHERE role='admin' AND status='active' AND deleted_at IS NULL "
-    "ORDER BY id LIMIT 1;"
-)
-
-
 class RequestFailure(Exception):
     """A safe, output-ready error code with no upstream body or URL details."""
 
@@ -57,10 +43,6 @@ class RequestFailure(Exception):
         super().__init__(code)
         self.code = code
         self.http_status = http_status
-
-
-def _b64url(value):
-    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
 
 
 def parse_request_argument(argument):
@@ -95,46 +77,6 @@ def parse_request_argument(argument):
         seen_ids.add(account_id)
         normalized.append({"id": account_id, "platform": platform})
     return normalized
-
-
-def resolved_token_version(admin):
-    """Match Sub2API's resolvedTokenVersion for a DB-loaded user."""
-    email = str(admin.get("email", "")).strip().lower()
-    password_hash = admin.get("password_hash")
-    if not email or not isinstance(password_hash, str) or not password_hash:
-        raise ValueError("admin_auth_unavailable")
-    material = (email + "\n" + password_hash).encode("utf-8")
-    fingerprint = int.from_bytes(hashlib.sha256(material).digest()[:8], "big") & MAX_BIGINT
-    legacy_version = admin.get("token_version", 0)
-    if type(legacy_version) is not int:
-        raise ValueError("admin_auth_unavailable")
-    return legacy_version ^ fingerprint
-
-
-def mint_admin_jwt(secret, admin, now=None):
-    """Mint a short-lived admin JWT in memory; never return its inputs."""
-    if not isinstance(secret, str) or not secret.strip():
-        raise ValueError("admin_auth_unavailable")
-    admin_id = admin.get("id")
-    email = admin.get("email")
-    if type(admin_id) is not int or admin_id <= 0 or not isinstance(email, str) or not email.strip():
-        raise ValueError("admin_auth_unavailable")
-    issued_at = int(time.time() if now is None else now)
-    header = {"alg": "HS256", "typ": "JWT"}
-    claims = {
-        "user_id": admin_id,
-        "email": email,
-        "role": "admin",
-        "token_version": resolved_token_version(admin),
-        "exp": issued_at + 180,
-        "iat": issued_at,
-        "nbf": issued_at,
-    }
-    encoded_header = _b64url(json.dumps(header, separators=(",", ":")).encode())
-    encoded_claims = _b64url(json.dumps(claims, separators=(",", ":")).encode())
-    unsigned = encoded_header + "." + encoded_claims
-    signature = hmac.new(secret.encode("utf-8"), unsigned.encode("ascii"), hashlib.sha256).digest()
-    return unsigned + "." + _b64url(signature)
 
 
 def route_for(account_id, platform):
@@ -188,8 +130,7 @@ def _minimax_credential(account_id, sql_runner):
     if not isinstance(base_url, str) or not base_url.strip():
         raise ValueError("missing_credential")
     base = base_url.strip().rstrip("/")
-    host = base.split("//", 1)[-1].split("/", 1)[0].lower()
-    if host not in MINIMAX_ALLOWED_HOSTS or not base.lower().startswith("https://"):
+    if base not in {f"https://{host}{suffix}" for host in MINIMAX_ALLOWED_HOSTS for suffix in ("", "/v1")}:
         raise ValueError("unsupported_host")
     return api_key, base
 
@@ -429,18 +370,6 @@ def _lookup_accounts(accounts, sql_runner):
     return found
 
 
-def _load_admin_jwt(sql_runner, now):
-    secret_rows = sql_runner(_JWT_SECRET_SQL)
-    admin_rows = sql_runner(_ADMIN_SQL)
-    if not secret_rows or not admin_rows:
-        raise ValueError("admin_auth_unavailable")
-    secret = secret_rows[0].get("value") if isinstance(secret_rows[0], dict) else None
-    admin = admin_rows[0] if isinstance(admin_rows[0], dict) else None
-    if admin is None:
-        raise ValueError("admin_auth_unavailable")
-    return mint_admin_jwt(secret, admin, now=now)
-
-
 def _load_openai_credentials(account_id, sql_runner):
     query = (
         "SELECT json_build_object('access_token', credentials->>'access_token', "
@@ -459,7 +388,7 @@ def _load_openai_credentials(account_id, sql_runner):
     return token, chatgpt_account_id
 
 
-def _request_headers(account, admin_token, sql_runner):
+def _request_headers(account, sql_runner):
     if account["platform"] == "openai":
         access_token, chatgpt_account_id = _load_openai_credentials(account["id"], sql_runner)
         return {
@@ -470,10 +399,10 @@ def _request_headers(account, admin_token, sql_runner):
             "originator": "Codex Desktop",
             "Accept": "application/json",
         }
-    return {"Authorization": "Bearer " + admin_token, "Accept": "application/json"}
+    raise ValueError("invalid_input")
 
 
-def _fetch_account(account, admin_token, sql_runner, http_reader, captured_at):
+def _fetch_account(account, sql_runner, http_reader, captured_at):
     try:
         if account["platform"] == "minimax":
             api_key, host = _minimax_credential(account["id"], sql_runner)
@@ -509,23 +438,17 @@ def _fetch_account(account, admin_token, sql_runner, http_reader, captured_at):
                 "http_status": status,
                 "data": filter_payload("kimi", payload, captured_at),
             }
-        headers = _request_headers(account, admin_token, sql_runner)
+        headers = _request_headers(account, sql_runner)
         status, body = http_reader(route_for(account["id"], account["platform"]), headers)
         if type(status) is not int:
             raise RequestFailure("request_failed")
-        if account["platform"] != "openai":
-            if not isinstance(body, dict) or body.get("code", 0) != 0:
-                return _error_result(account, "api_error", status)
-            body = body.get("data") or {}
         if not isinstance(body, dict):
             return _error_result(account, "invalid_json", status)
         data = filter_payload(account["platform"], body, captured_at)
-        if account["platform"] == "openai" and "error" in body:
+        if "error" in body:
             return _error_result(account, "api_error", status)
-        if account["platform"] == "openai" and not data.get("rate_limit"):
+        if not data.get("rate_limit"):
             return _error_result(account, "quota_unavailable", status)
-        if account["platform"] in ("kimi", "minimax") and body.get("success") is True and not data.get("tiers"):
-            return _error_result(account, "no_quota_windows", status)
         return {
             "id": account["id"],
             "platform": account["platform"],
@@ -536,7 +459,7 @@ def _fetch_account(account, admin_token, sql_runner, http_reader, captured_at):
         return _error_result(account, error.code, error.http_status)
     except ValueError as error:
         code = str(error)
-        if code not in {"missing_credential", "admin_auth_unavailable", "unsupported_host"}:
+        if code not in {"missing_credential", "unsupported_host"}:
             code = "database_error"
         return _error_result(account, code)
     except Exception:
@@ -570,21 +493,10 @@ def collect(argument, *, sql_runner=sql, http_reader=read_json, now=time.time):
         else:
             valid_accounts.append(account)
 
-    admin_accounts = [account for account in valid_accounts
-                      if account["platform"] not in ("openai", "kimi", "minimax")]
-    admin_token = None
-    if admin_accounts:
-        try:
-            admin_token = _load_admin_jwt(sql_runner, captured_at)
-        except Exception:
-            for account in admin_accounts:
-                results[account["id"]] = _error_result(account, "admin_auth_unavailable")
-            valid_accounts = [account for account in valid_accounts if account["platform"] == "openai"]
-
     if valid_accounts:
         with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(valid_accounts))) as executor:
             futures = {
-                executor.submit(_fetch_account, account, admin_token, sql_runner, http_reader, captured_at): account
+                executor.submit(_fetch_account, account, sql_runner, http_reader, captured_at): account
                 for account in valid_accounts
             }
             for future in as_completed(futures):

@@ -1,6 +1,6 @@
 #!/bin/sh
 # 触发额度采集并把结果打印到终端。
-#   quota-check              完整跑一遍：写底账 + 刷新三个公开页 + 提交推送
+#   quota-check              写底账并发布三页。已配置云端时只更新云站
 #   quota-check --publish    同上（publish 写法也接受）
 #   quota-check --check      只查一次并打印结果（check 写法也接受）
 set -eu
@@ -30,7 +30,7 @@ fi
 cd "$REPO_DIR"
 
 if [ "$MODE" = "publish" ]; then
-  # 走项目唯一的发布入口：采集 → 写底账 → 生成三页 → 提交 → 推送
+  # 云端发布和原 GitHub Pages 流程均由此入口选择。
   exec "$PYTHON_BIN" "$REPO_DIR/publish_runtime.py"
 fi
 

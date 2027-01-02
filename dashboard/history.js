@@ -94,6 +94,7 @@
     bars.replaceChildren(...points.map((point,index) => {
       const button = document.createElement('button');
       button.type = 'button';
+      button.dataset.date = point.date;
       button.title = label(point);
       button.setAttribute('aria-label',button.title);
       button.setAttribute('aria-pressed', String(point.date === dayFocus));

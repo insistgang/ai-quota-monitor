@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import subprocess
 import sys
 import time
@@ -18,6 +19,9 @@ PUBLIC_PAGES = (
     "docs/history.html",
     "docs/subscriptions.html",
 )
+MIRROR_FILES = {"index.html": "docs/index.html", "history.html": "docs/history.html",
+                "subscriptions.html": "docs/subscriptions.html"}
+MIRROR_STAMP = re.compile("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")
 PUSH_REMOTE = "https://github.com/insistgang/ai-quota-monitor.git"
 COLLECT_RETRY_ATTEMPTS = 2
 COLLECT_RETRY_DELAY_SECONDS = 15
@@ -198,6 +202,48 @@ def publish(
     return committed
 
 
+def mirror(repo: Path = REPO_ROOT, *, push: bool = True) -> bool:
+    """把云端当前发布批次的公开镜像三页写回 docs/，有变化才提交并推送 GitHub Pages。"""
+    import cloud_client
+
+    payload = cloud_client.fetch_mirror()
+    stamp = payload["published_at"]
+    if not isinstance(stamp, str) or not MIRROR_STAMP.fullmatch(stamp):
+        raise ValueError(f"invalid publication time: {stamp!r}")
+    repo = Path(repo).resolve()
+    changed = False
+    for name, relative in MIRROR_FILES.items():
+        path = repo / relative
+        text = payload["pages"][name]
+        if not path.is_file() or path.read_text(encoding="utf-8") != text:
+            path.write_text(text, encoding="utf-8")
+            changed = True
+    if not changed:
+        return False
+    env = _runtime_env()
+    _run(("git", "add", "--", *PUBLIC_PAGES), repo=repo, env=env)
+    staged = _run(
+        ("git", "diff", "--cached", "--quiet", "--", *PUBLIC_PAGES),
+        repo=repo,
+        env=env,
+        check=False,
+    )
+    if staged.returncode == 0:
+        return False
+    if staged.returncode != 1:
+        raise subprocess.CalledProcessError(staged.returncode, staged.args)
+    label = dt.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d_%H%M")
+    _run(
+        ("git", "commit", "-q", "-m", f"chore: 每日额度快照 {label}",
+         "--only", "--", *PUBLIC_PAGES),
+        repo=repo,
+        env=env,
+    )
+    if push:
+        _push_with_retries(repo, env)
+    return True
+
+
 def runtime_smoke(repo: Path = REPO_ROOT) -> None:
     """Verify launchd can read the runtime and repository without changing state."""
     repo = repo.resolve()
@@ -218,6 +264,25 @@ def main() -> int:
     if os.environ.get("QUOTA_PUBLISH_SMOKE_TEST") == "1":
         runtime_smoke()
         return 0
+    args = sys.argv[1:]
+    if args == ["--mirror"]:
+        try:
+            changed = mirror()
+        except Exception as exc:  # noqa: BLE001 - launchd 只记录失败摘要
+            print(f"mirror failed: {type(exc).__name__}", file=sys.stderr, flush=True)
+            return 1
+        print("mirror pushed" if changed else "mirror unchanged", flush=True)
+        return 0
+    if args:
+        print("usage: publish_runtime.py [--mirror]", file=sys.stderr)
+        return 2
+    import cloud_client
+    try:
+        if cloud_client.configured_host():
+            return subprocess.call([sys.executable, str(REPO_ROOT / "cloud_client.py"), "publish"])
+    except cloud_client.ConfigError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     publish()
     return 0
 

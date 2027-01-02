@@ -1,0 +1,11 @@
+[Unit]
+Description=Authenticated reverse proxy connection to AI Quota Monitor
+
+[Socket]
+ListenStream=/run/ai-quota-monitor.sock
+SocketUser=www-data
+SocketMode=0600
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

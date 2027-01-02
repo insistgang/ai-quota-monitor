@@ -1,0 +1,9 @@
+[Unit]
+Description=Trigger GitHub Pages mirror sync when AI Quota Monitor publishes
+
+[Path]
+PathChanged=/var/lib/ai-quota-monitor/state.json
+Unit=ai-quota-mirror.service
+
+[Install]
+WantedBy=multi-user.target

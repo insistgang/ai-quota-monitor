@@ -1,12 +1,14 @@
 # Sub2API 额度接入
 
-监控器从已有 Sub2API 部署取得 Codex 与 MiniMax 的供应商额度，Kimi 改为直连官方额度接口（凭据仍放在 Sub2API，本机已登录的 Kimi Code Bar / Kimi Code 凭据优先），看板名称、CSV 历史、订阅账单和公开账号过滤保持不变。网关 Key 的余额、请求费用与供应商套餐额度各自独立；`/v1/usage` 的账单统计不参与套餐百分比计算。
+[云端部署](cloud.md)使用专用只读入口。中转站负责三个 ChatGPT 账号，以及 Kimi Bar 主账号对应的长期授权。Kimi 副账号和 MiniMax 直接由阿里云查询。网关余额、请求费用和供应商套餐额度独立计算。
 
 ## 数据流与权限
 
-本机采集器通过已有 SSH 登录，把 `scripts/sub2api_quota_snapshot.py` 作为一次性 Python 脚本发送到服务器执行。服务器需有 Python 3、Docker，以及读取 `sub2api-db` 的管理权限；应用接口为同机 `127.0.0.1:8080`。无需额外服务、公开端口或定时任务。
+云端使用专用 SSH 身份，远端强制命令只允许读取固定账号集合。中转站通过 Unix socket 启动一次限时查询，应用没有远程 shell、Docker 组权限或任意选取账号的接口。旧版 Mac 采集器仍可通过其原有管理 SSH 配置发送一次性脚本。两种方式都使用 `scripts/sub2api_quota_snapshot.py` 读取供应商额度。
 
-SQL 连接强制只读。脚本读取数据库持久化的 JWT 签名密钥和管理员身份摘要，在服务器进程内生成 180 秒有效的认证。管理员认证、模型凭据及密码摘要不写入输出，不复制到 Mac。请求限制为固定 GET 路径、固定官方用量地址，不接受任意 URL；不跟随跳转，并保持 HTTPS 证书验证。
+数据库连接强制只读，脚本只使用账号已有的供应商授权，请求固定的用量地址，禁止跳转并校验 HTTPS 证书。不读取管理员身份摘要或 JWT 签名材料。返回结果限制在额度、套餐类型、必要的业务匹配标识和时间字段。
+
+下文中经中转站查询 MiniMax 或同时采集多个 Kimi 账号的路径保留给旧版本地安装。
 
 MiniMax 直连官方 `https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains`（国际站为 `api.minimax.io`）：服务器侧从 Sub2API 数据库读取该账号保存的官方 Key 后发起一次 GET，主机只允许官方域名，路径固定。官方响应里 `model_name` 为 `general` 的条目才是编码套餐额度，`video` 是独立额度池、不计入；自 2026-06-01 起 `current_interval_*_count` 恒为 0，只有 `current_interval_remaining_percent` 与 `current_weekly_remaining_percent` 可用，分别对应 5 小时窗与周窗。
 
@@ -14,7 +16,7 @@ Kimi 直连官方 `https://api.kimi.com/coding/v1/usages`：服务器侧从 Sub2
 
 OpenAI 单独在服务器读取 Sub2API 当前账号的访问令牌，向官方 `/backend-api/wham/usage` 发一次 GET。这样可避开管理面板查询可能通知自动重置、通用 usage 可能发送模型探针的路径。监控器不刷新 OpenAI 令牌，也不调用额度重置、重置券消费或模型生成接口。当前部署使用 RN 直连出口；此读取路径不复制本机代理或 OAuth 缓存。
 
-## 私有配置
+## 旧版本地私有配置
 
 配置默认位于 `~/.cache/ai-quota-monitor/sub2api.json`，权限应为 `0600`。文件只保存 SSH 别名、账号 ID、平台和原看板名称，不保存密钥。可用 `QUOTA_SUB2API_CONFIG` 指向其他绝对路径。
 
@@ -55,9 +57,9 @@ python3 quota_report.py --json
 python3 quota_report.py --html
 ```
 
-本项目仍需要有效的 Sub2API 配置；把私有配置的 `enabled` 改为 `false` 会停止整轮采集。不要覆盖 CSV 或公开过滤名单。
+旧版安装仍需要有效的 Sub2API 配置；把私有配置的 `enabled` 改为 `false` 会停止整轮采集。不要覆盖 CSV 或公开过滤名单。
 
-本地静态页与公开预览沿用邮箱打码和原有公开授权规则。更换数据源不修改现有 launchd 计划；公开页面继续走原发布流程。
+本地静态页与公开预览沿用邮箱打码和原有公开授权规则。云端切换后由云端服务负责采集和发布，Mac 的 launchd 发布入口停用。
 
 ## 验证入口
 

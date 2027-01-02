@@ -1,6 +1,6 @@
 # AI Quota Monitor：项目流程与设计说明
 
-这个项目把多种 AI 产品互不相同的额度口径，归一化成一个适合个人日常决策的公开仪表盘。核心问题不是“抓到一个百分比”，而是保证这个数字来源明确、刷新时间可信、跨周计算不误导，并且查询本身不消耗模型额度。
+额度看板统一展示九个账号的主窗口、短窗口、数据时间和重置时间。生产站点运行于阿里云，详细部署参数和恢复步骤见 [云端运行说明](cloud.md)。
 
 ## 1. 目标与原则
 
@@ -16,42 +16,33 @@
 
 ```mermaid
 flowchart LR
-    A[launchd<br/>09:30–23:30 每小时] --> B[~/.local/bin/quota-publish]
-    B --> C[publish_runtime.py]
-    C --> D[quota_report.py]
-    D --> S[Sub2API 服务器<br/>SSH 只读查询]
-    D --> A1[本机 Antigravity CLI<br/>JSON 共享额度]
-    D --> N1[finance.json<br/>预存与非AI续费/脱敏]
-    S --> F[统一额度行]
-    A1 --> F
-    F --> G[quota-log.csv<br/>本地底账，不入 Git]
-    F --> H[docs/index.html]
-    F --> I[docs/history.html]
-    N1 --> H
-    N1 --> I
-    N1 --> J[docs/subscriptions.html]
-    H --> K[Git 提交与推送]
-    I --> K
-    J --> K
-    K --> L[GitHub Pages]
+    Clock[北京时间每小时 30 分] --> Job[单批次采集]
+    Button[登录后手动刷新] --> Job
+    Job --> Relay[中转站只读额度]
+    Job --> Manager[云端 Antigravity Manager]
+    Job --> API[Kimi 与 MiniMax 直连]
+    Relay --> Rows[核对 9 个账号]
+    Manager --> Rows
+    API --> Rows
+    Rows --> Ledger[云端 CSV 和成功缓存]
+    Ledger --> Publish{08:30 或手动发布}
+    Publish --> Site[生成并校验三页]
+    Finance[云端账单和脱敏映射] --> Site
+    Site --> OPS[切换 OPS 站点版本]
 ```
 
-定时入口安装在 `~/.local/bin`，是为了避开 macOS 对 Documents 目录中后台 Shell 脚本的 TCC 限制。它只负责调用仓库内唯一的 Python 发布器；手动执行 `publish.sh` 也进入同一个发布器，避免两套逻辑漂移。
+打开网页只会检查当前发布版本。脚本与按钮由同一服务处理，定时和手动请求相遇时共用一次采集。旧版 launchd 和 GitHub Pages 发布程序仍保留在仓库，已切换的客户端使用 `cloud.json` 指向云端。
 
 ## 3. 各数据源如何取数
 
-| 数据源 | 方式 | 是否产生模型 token | 主要限制 |
-|---|---|---:|---|
-| Kimi for Coding | 直连官方 `coding/v1/usages`：本机 Kimi Code Bar / Kimi Code 凭据优先，其余账号用 Sub2API 保存的凭据在服务器侧查询 | 否 | 只有月额度与 5h 窗口；过期令牌跳过，不刷新凭据 |
-| Codex（OpenAI 多账号） | 在服务器读取 Sub2API 当前凭据，GET 官方用量 | 否 | 不调用会触发模型探针或自动重置的管理路径 |
-| MiniMax | 直连官方 `coding_plan/remains`（用 Sub2API 保存的官方 Key，主机限定官方域名） | 否 | 只取 `general` 额度池；缺少周窗口时不补 0% |
-| Antigravity | 本机 Antigravity Manager 账号文件（`am refresh` 只读刷新），管理器不可用时回落到 `agy --print "/usage" --output-format json` | 否 | 同一个本机登录用户；按管理器／CLI 返回的模型组显示 |
+| 来源 | 云端读取 | 主窗口 |
+| --- | --- | --- |
+| ChatGPT ×3 | 受限的 Sub2API 只读入口 | 周 |
+| Gemini ×3 | Linux 版 Manager 批量刷新后分别检查观测时间 | 周 |
+| Kimi ×2 | 主账号使用中转站已验证的同账号授权，副账号使用 Kimi Bar 的 API Key。均读取官方 `coding/v1/usages` | 月 |
+| MiniMax ×1 | 从 Mac 迁移的官方 Key 直连 `coding_plan/remains`，仅使用 `general` | 周 |
 
-具体权限、私有配置与只读查询边界见 [Sub2API 额度接入](sub2api-quota.md)。
-
-Antigravity 不再经过 Sub2API，也不驱动终端界面。采集器只接受 [CLI 原生额度命令](https://antigravity.google/docs/cli/commands/usage/)的零回合、零 token 结构化结果，按实际窗口把剩余占比换算为已用百分比。CLI 报告的每个模型组单独成卡：Gemini 与 Claude / GPT-OSS 共享池有周窗和 5 小时窗，Gemini 4 Argon 是独立的周额度，不并入 Gemini 组。旧 Sub2API 分模型快照不与新口径相减。未返回或已过期的窗口不猜测，也不标为无限额。
-
-豆包 DOM 等停用来源的历史记录仍由展示层过滤。豆包会员仍有效时，其订阅卡片会出现在订阅页并显示到期提醒，但不进入额度概览与每日消耗。
+云端不把其他 Gemini 模型组或临时登录的 CLI 账号混入九账号清单。旧版独立采集模式仍可回落到 CLI。中转站的查询权限与窗口校验见 [Sub2API 额度接入](sub2api-quota.md)。
 
 所有适配器最终输出统一字段：来源名称、状态、主窗口类型（周／月）、主窗口已用百分比与重置时间，以及可选的短时窗口百分比和重置时间。Codex 的 Pro 套餐（`plan_type` 为 `pro`、`prolite` 或 `promax`）在上游只返回周窗时额外输出 `fiveh_exempt`，公开展示为「Pro 套餐无 5h 限流窗」；缺少周窗或实际返回短窗时不设置该标记。动态文本进入 HTML 前统一打码邮箱、按 `finance.json` 应用 `public_replacements` 公开替换规则并转义；本地静态看板、实时服务和公开页均遵循脱敏隔离规则，本地底账中的账号标识保持连续。
 
@@ -88,15 +79,21 @@ Antigravity 不再经过 Sub2API，也不驱动终端界面。采集器只接受
 - `docs/history.html`：7/30 天切换、账号筛选和每日消耗。
 - `docs/subscriptions.html`：AI 订阅、近期到期 KPI（含 `ikuuu` 等非 AI 续费预警）、历史充值与 ChatGPT 预存计划。
 
+云端从私有 `subscriptions.md` 读取账单，三页经过统一脱敏后才供已登录的用户查看。以下本机路径适用于旧版安装。
+
 ChatGPT 预存余额与非 AI 服务（如 `ikuuu`）到期信息从私有财务笔记读取，笔记路径、授权展示名及 `public_replacements` 公开脱敏规则通过 `QUOTA_FINANCE_MD` 或本机私有配置 `~/.cache/ai-quota-monitor/finance.json`（权限 `0600`）提供，不写入公开仓库。每条预存记录包含账号、记录日期、余额、每次扣费、可覆盖的扣费日和下次需补款的扣费日；余额是人工核对的日期快照，未来扣款仅作为计划，不自动记为已发生支出。默认只显示在本地静态看板和实时服务中；用户明确授权公开的条目可填写可选的“公开展示名”列，公开订阅页仅使用该展示名及余额、日期字段，不输出原始账号名。未填写公开展示名的条目仍仅在本地显示。
 
 拆成三个页面是为了避免单页持续增长后难以浏览，也让额度决策、历史分析和账单盘点各自保持清晰。
 
 已下线或未付费的账号不再接入监控；公开过滤名单位于本机权限为 `0600` 的 `~/.cache/ai-quota-monitor/public-hidden-accounts.json`；缺失或无效时停止生成公开页面。其他来源、授权公开的余额计划及非 AI 续费服务继续展示。
 
-## 6. 定时、睡眠、断网与发布
+## 6. 定时、断网与发布
 
-- 当前 LaunchAgent 使用 `StartCalendarInterval`，每天 09:30–23:30 每小时运行一次。
+云端服务全天运行。OPS 摘要按小时读取最新汇总。服务器重启只补最近漏掉的时段，错过 08:30 时在恢复后的有效采集补发。三页共同引用一个版本，任一页面生成失败时保留旧版。单个账号回退到缓存时保留原观测时间，该行不写成有效消耗样本。所有来源失效时不写入该轮底账。
+
+### 旧版 macOS 发布行为
+
+- 旧版 LaunchAgent 使用 `StartCalendarInterval`，每天 09:30–23:30 每小时运行一次。
 - Mac 睡眠期间错过多个时间点，唤醒后通常合并补跑一次，而不是逐小时补齐。
 - Mac 关机期间不会运行；当前 `RunAtLoad=false`，开机登录后等待下一个计划时间。
 - 没有网络时 launchd 仍会启动，但联网数据源或 GitHub 推送可能失败；下一个有网的计划任务会再次尝试，并推送本地尚未同步的提交。
@@ -112,7 +109,7 @@ ChatGPT 预存余额与非 AI 服务（如 `ikuuu`）到期信息从私有财务
 - `quota-log.csv` 与本地 `quota-dashboard.html`；
 - CLI 会话原文、SSH 私钥和本机配置（`sub2api.json`、`finance.json`、`public-hidden-accounts.json`）。
 
-## 8. 失败处理
+## 8. 旧版本地模式的失败处理
 
 | 场景 | 页面行为 |
 |---|---|
@@ -132,7 +129,7 @@ python3 -m py_compile quota_report.py agy_quota.py sub2api_quota.py publish_runt
 bash -n publish.sh scripts/*.sh
 ```
 
-关键运行时验收包括：
+云端验收以 [部署文档](cloud.md#回归验证) 和 `tests/test_cloud.py` 为准。旧版发布另有以下检查。
 
 - launchd smoke 输出 `INSTALL_RUNTIME_PASS` 且退出码为 0；
 - 完整 launchd 流程必须生成三页、提交、推送，并由 GitHub Pages 构建同一提交；
@@ -140,12 +137,16 @@ bash -n publish.sh scripts/*.sh
 
 ## 10. 主要文件
 
+- [云端服务](../cloud_server.py)接收受保护的请求并驱动每小时的定时检查。
+- [采集器](../cloud_sources.py)按固定账号清单并行读取，交由[运行时](../cloud_runtime.py)更新底账和整站版本。
+- [操作端](../cloud_client.py)通过 SSH 提供只查、读取上次结果、发布和状态检查。
+
 - [`quota_report.py`](../quota_report.py)：汇总额度、每日计算和 HTML 生成。
 - [`agy_quota.py`](../agy_quota.py)：读取本机 Antigravity Manager 各账号额度，校验 5 小时窗与周窗。
 - [`kimi_quota.py`](../kimi_quota.py)：用本机 Kimi Code Bar / Kimi Code 凭据直连 Kimi 官方额度接口，取月额度与 5 小时窗。
 - [`sub2api_quota.py`](../sub2api_quota.py)：私有映射、SSH 读取、窗口校验和账号级重试。
 - [`scripts/sub2api_quota_snapshot.py`](../scripts/sub2api_quota_snapshot.py)：服务器内受限用量查询，不返回凭据。
-- [`publish_runtime.py`](../publish_runtime.py)：唯一的生成、提交和推送流程。
+- [`publish_runtime.py`](../publish_runtime.py)：根据配置选择云端发布或旧版 GitHub Pages 发布。
 - [`publish.sh`](../publish.sh)：手动发布入口。
 - [`scripts/quota-publish-launchd.sh`](../scripts/quota-publish-launchd.sh)：安装到 Documents 外的稳定 launchd 入口。
 - [`tests/`](../tests/)：额度计算、隐私、HTML 转义、运行时和发布回归测试。

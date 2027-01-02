@@ -1,0 +1,10 @@
+[Unit]
+Description=Fallback retry timer for AI Quota Monitor GitHub Pages mirror sync
+
+[Timer]
+OnCalendar=*:15,45:00
+Persistent=true
+Unit=ai-quota-mirror.service
+
+[Install]
+WantedBy=timers.target

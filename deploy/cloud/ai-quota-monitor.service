@@ -1,0 +1,35 @@
+[Unit]
+Description=AI Quota Monitor hourly collection and private dashboard
+Requires=ai-quota-monitor.socket
+After=network-online.target ai-quota-monitor.socket
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=ai-quota
+Group=ai-quota
+StateDirectory=ai-quota-monitor
+StateDirectoryMode=0700
+WorkingDirectory=/opt/ai-quota-monitor/current
+Environment=HOME=/var/lib/ai-quota-monitor TZ=Asia/Shanghai PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/ai-quota-monitor/service.env
+ExecStart=/usr/bin/python3 -B cloud_server.py --origin $QUOTA_ORIGIN --swarm
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=true
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

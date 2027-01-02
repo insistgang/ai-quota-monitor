@@ -201,7 +201,7 @@ def refresh_manager_quota(*, timeout: int = MANAGER_REFRESH_TIMEOUT) -> bool:
     try:
         result = subprocess.run(
             [binary, "refresh"], cwd=Path.home(), stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, encoding="utf-8",
             timeout=timeout,
         )
     except (subprocess.TimeoutExpired, OSError, UnicodeError):
@@ -306,6 +306,9 @@ def collect_manager(*, manager_dir: Path | None = None, refresh: bool = True) ->
             )
             if row is None:
                 continue
+            # Cloud collection checks each account independently, including when
+            # "am refresh" exits nonzero because just one account failed.
+            row["observed_at"] = data_time.timestamp() if data_time else None
             if account_id == current_id:
                 row["note"] = f"当前活动账号 · {row['note']}"
             if data_time is not None and captured - data_time > MANAGER_STALE_AFTER:

@@ -1,0 +1,21 @@
+[Unit]
+Description=Fixed read-only provider quota snapshot
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/ai-quota-feed/accounts.env
+ExecStart=/usr/bin/python3 -I -B /opt/ai-quota-feed/sub2api_quota_snapshot.py $QUOTA_ACCOUNTS
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=65
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

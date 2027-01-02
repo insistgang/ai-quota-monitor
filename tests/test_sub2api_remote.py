@@ -1,6 +1,4 @@
 import base64
-import hashlib
-import hmac
 import io
 import json
 import math
@@ -57,30 +55,12 @@ class RequestValidationTests(unittest.TestCase):
 
 
 class AuthenticationTests(unittest.TestCase):
-    def test_jwt_version_and_signature_match_sub2api_hs256_semantics(self):
-        admin = {
-            "id": 42,
-            "email": " Admin@Example.Invalid ",
-            "password_hash": "opaque-hash-for-unit-test",
-        }
-        secret = "test-only-jwt-secret"
-
-        token = remote.mint_admin_jwt(secret, admin, now=1_900_000_000)
-        header_part, claims_part, signature_part = token.split(".")
-        unsigned = f"{header_part}.{claims_part}".encode()
-        expected_signature = remote._b64url(hmac.new(secret.encode(), unsigned, hashlib.sha256).digest())
-        header = json.loads(base64.urlsafe_b64decode(header_part + "=="))
-        claims = json.loads(base64.urlsafe_b64decode(claims_part + "=="))
-        material = "admin@example.invalid\nopaque-hash-for-unit-test".encode()
-        expected_version = int.from_bytes(hashlib.sha256(material).digest()[:8], "big") & 0x7FFFFFFFFFFFFFFF
-
-        self.assertEqual(signature_part, expected_signature)
-        self.assertEqual(header, {"alg": "HS256", "typ": "JWT"})
-        self.assertEqual(claims["token_version"], expected_version)
-        self.assertEqual(claims["user_id"], 42)
-        self.assertEqual(claims["exp"], 1_900_000_180)
-        self.assertNotIn(secret, token)
-        self.assertNotIn(admin["password_hash"], token)
+    def test_only_provider_quota_is_needed(self):
+        # The relay never needs administrator sessions or signing material.
+        self.assertFalse(hasattr(remote, "mint_admin_jwt"))
+        self.assertFalse(hasattr(remote, "_load_admin_jwt"))
+        with self.assertRaises(ValueError):
+            remote._request_headers({"id": 42, "platform": "unknown"}, mock.Mock())
 
 
 class RouteAndPayloadTests(unittest.TestCase):

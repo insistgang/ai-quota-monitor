@@ -2,17 +2,41 @@
   简体中文 · <a href="./README_EN.md">English</a>
 </p>
 
-<!-- README_SYNC: source=working-tree; updated=2026-12-29 -->
+<!-- README_SYNC: source=working-tree; updated=2027-01-01 -->
 
 # <img src="./docs/apple-touch-icon.png" width="34" height="34" alt="Leo"> AI Quota Monitor
 
-[直接试用](https://insistgang.top/ai-quota-monitor/demo.html) · [额度概览](https://insistgang.top/ai-quota-monitor/) · [每日消耗](https://insistgang.top/ai-quota-monitor/history.html) · [订阅账单](https://insistgang.top/ai-quota-monitor/subscriptions.html) · [设计说明](docs/project-design.md)
+[云端看板（需登录）](https://ops.insistgang.top/ai-quota-monitor/) · [每日消耗](https://ops.insistgang.top/ai-quota-monitor/history.html) · [订阅账单](https://ops.insistgang.top/ai-quota-monitor/subscriptions.html) · [公开示例](https://insistgang.top/ai-quota-monitor/demo.html) · [部署与回退](docs/cloud.md)
 
 在一个看板里查看多个 AI 账号的主额度、5 小时窗口和重置时间。Kimi 按月显示，其他已接入来源按周显示。各窗口独立计算，可以看到哪个账号还有余量、哪个已经限流、哪些数据需要核实。
 
 [![合成示例，展示各平台的已用比例、剩余额度和账号状态](docs/assets/demo-overview.png)](https://insistgang.top/ai-quota-monitor/demo.html)
 
 点击左上角的 **Leo 标识** 返回概览。点账号图标或名称查看该账号的每日消耗，点「正常可用」「快刷新 / 关注」或「限流 / 已耗尽」可直接筛选，再点一次取消。统计总览和即将重置的窗口位于账号卡片下方。公开页跨页选择只在当前标签页临时传递已脱敏的显示名，不写入链接。
+
+## 云端运行
+
+阿里云按北京时间**每小时的 30 分采集 9 个账号，每天 08:30 同时更新三页**。点击任何一页右上角的「刷新额度」会立即采集并发布，重复点击共用一轮结果。打开网页只读快照。Mac 关机也不影响云端运行。
+
+| 账号 | 生产环境数据源 |
+| --- | --- |
+| 3 个 ChatGPT | 中转站的只读额度接口 |
+| 3 个 Gemini | 云端 Antigravity Manager 的三个共享池 |
+| 2 个 Kimi | Kimi Bar 的两个账号。主账号通过中转站已核验的同账号长期授权查询，副账号使用 Bar 中的 API Key |
+| 1 个 MiniMax | 使用从本机迁移的官方 API Key 直连编码套餐用量 |
+
+已切换云端的 Mac 上，`quota-doctor` 查看健康状态，`python3 cloud_client.py latest` 读取最近一轮，`bash scripts/quota-check.sh --check` 实时查询且不发布。`quota-now` 和 `./publish.sh` 更新云端网站。部署、私有配置和故障恢复见 [云端运行说明](docs/cloud.md)。
+
+## 旧地址公开镜像
+
+云端每批发布同时渲染一份**公开镜像**（同样脱敏、同一发布时戳，不含同源刷新控件，页顶指向云端看板）。Mac 上的 `com.leo.quota-mirror` 定时任务每小时第 45 分取回当前批次，写回仓库 `docs/` 三页，有变化才提交并推送 GitHub Pages。安装与手动同步：
+
+```bash
+bash scripts/install-mirror-launchd.sh   # 先安装每小时任务
+python3 publish_runtime.py --mirror      # 手动执行一次（已由 quota-mirror 包装）
+```
+
+镜像内容只来自云端当前发布批次，不会重新采集。Mac 未开机时旧地址停在最后一次同步的快照。
 
 ## 先用示例体验
 
@@ -54,7 +78,9 @@ open quota-demo.html
 
 固定月均来自订阅记录。月度实付和冲抵只读取页面已有的消费台账，按有日期的人民币金额汇总。零元赠额不会增加支出，外币没有明确人民币实扣金额时单列为未计入。上月缺失或任一月份有未识别金额时不显示差额。年费不会重复拆成月扣，预存和未来扣款计划独立展示。
 
-## 接入真实数据
+## 旧版本地采集与 GitHub Pages
+
+下列配置适用于未启用 `~/.cache/ai-quota-monitor/cloud.json` 的旧安装。云端部署使用上方运行说明。
 
 公开页展示发布时的脱敏快照。页面时间是快照生成时间，每个账号的数据时间以卡片标注为准。打开网页不会触发采集。额度概览会检查新版本并保留当前筛选，历史和账单页提供更新提示。
 
@@ -83,7 +109,7 @@ python3 quota_report.py --serve    # local server mode: http://127.0.0.1:8788 wi
 | `--retry-delay <秒>` | 重试间隔，默认 `15` |
 | `--max-unhealthy <数量>` | 异常来源超过该数量、且至少一个无缓存可用时取消写入；负数表示不限制 |
 
-## 配置
+## 旧版本地配置
 
 程序本身不带任何凭据。所有私有配置都在本机 `~/.cache/ai-quota-monitor/` 下，权限应为 `0600`，均不进入仓库：
 
@@ -109,7 +135,7 @@ python3 quota_report.py --serve    # local server mode: http://127.0.0.1:8788 wi
 
 如果已配置的财务笔记缺失或解析不到任何账单，发布会中止，保留上次公开快照。
 
-## 支持的数据源
+## 旧版本地数据源
 
 | 源 | 取数方式 |
 |---|---|
@@ -119,9 +145,9 @@ python3 quota_report.py --serve    # local server mode: http://127.0.0.1:8788 wi
 | Antigravity（Gemini） | 本机 Antigravity Manager 的账号文件，按账号显示实际返回的周窗、5 小时窗及重置时间；管理器数据缺失时回落到已登录 CLI，账号缺少 `quota_groups` 时显式报错并走缓存，不静默漏账号 |
 | 非 AI 服务（如 ikuuu） | 从私有财务记录读取到期日期并纳入订阅页与概览紧急提醒 |
 
-当前快照覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1，其中 Kimi 与 MiniMax 的额度改为直连官方接口）及 Antigravity Manager 接管的 3 个 Google 账号的 Gemini 共享池，共 9 张卡。同一账号的 Claude / GPT-OSS 共享池仍会被采集，但由展示层统一隐藏，历史记录也不再出现。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
+旧版本地采集覆盖 6 个 Sub2API 账号（Kimi ×2、Codex ×3、MiniMax ×1，其中 Kimi 与 MiniMax 的额度改为直连官方接口）及 Antigravity Manager 接管的 3 个 Google 账号的 Gemini 共享池，共 9 张卡。同一账号的 Claude / GPT-OSS 共享池仍会被采集，但由展示层统一隐藏，历史记录也不再出现。旧 Antigravity 历史保留，不与新口径混算；豆包已不再接入额度采集，其会员在订阅页显示到期提醒，但不进入额度卡片与每日消耗。
 
-## 定时自动跑（macOS launchd）
+## 旧版定时发布（macOS launchd）
 
 ```bash
 ./scripts/install-launchd-runtime.sh
@@ -142,7 +168,7 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 ## 隐私与安全
 
 - Sub2API 查询在服务器内完成；Kimi 与 MiniMax 的官方 Key 只在服务器侧使用，Kimi 的本机凭据按原样读取、不刷新也不写回；Antigravity 只读取 Antigravity Manager 的账号额度文件和 `am refresh` 的只读刷新结果，不读取或复制 OAuth 凭据（`am list --json` 会带 token，程序不调用）
-- 不打印或缓存 key、token、管理员密码摘要；服务器内短期认证只存在于采集进程内存，SSH 只带回允许的额度字段
+- 采集结果与日志不包含密钥或登录材料。中转站只返回允许的额度字段，查询无需管理员会话
 - 本地静态看板、实时服务和公开网页均默认打码邮箱（如 `f***@163.com`），公开页额外应用 `finance.json` 的 `public_replacements` 剔除实名、银行与私有账号昵称；本地底账保留原始账号标识用于连续统计
 - `quota-log.csv`、`quota-dashboard.html` 含你的用量数据，已在 `.gitignore` 排除，不会误传
 
@@ -171,13 +197,18 @@ launchctl load ~/Library/LaunchAgents/com.leo.quota-report.plist
 
 ```text
 ai-quota-monitor/
+├── cloud_server.py              # OPS 登录保护下的云端服务
+├── cloud_runtime.py             # 每小时采集、定时发布与单批次控制
+├── cloud_sources.py             # 9 个账号的并行只读采集
+├── cloud_client.py              # 操作端 SSH 查询与发布
+├── deploy/                      # 云端和中转站的服务配置
 ├── quota_report.py              # 汇总额度、每日计算、HTML 生成
 ├── quota_demo.py                # 离线演示样例
 ├── dashboard/                   # 内嵌界面样式与交互脚本
 ├── agy_quota.py                 # 本机 Antigravity 额度（Manager 账号文件 + CLI 回落）
 ├── kimi_quota.py                # 本机 Kimi 官方额度直连（Kimi Code Bar / Kimi Code 凭据）
 ├── sub2api_quota.py             # 私有映射、SSH 读取、窗口校验、账号级重试
-├── publish_runtime.py           # 唯一的生成、提交、推送流程
+├── publish_runtime.py           # 区分云端发布和原 GitHub Pages 发布
 ├── publish.sh                   # 手动发布入口
 ├── scripts/
 │   ├── sub2api_quota_snapshot.py    # 服务器内受限用量查询，不返回凭据
@@ -213,7 +244,7 @@ bash -n publish.sh scripts/*.sh
 
 本地测试覆盖额度计算、CLI 解析、Manager 账号文件读取、Kimi 官方直连、Sub2API 读取与重试、脱敏和发布流程。验收清单见 [项目流程与设计说明](docs/project-design.md)。
 
-> 数据源说明最后核对时间：2026-12-24。
+> 云端接入核对日期为 2027-01-01。
 
 ## License
 

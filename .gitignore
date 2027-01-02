@@ -9,3 +9,15 @@ __pycache__/
 .tmp/
 
 quota-demo.html
+
+# Cloud operator inputs, service state and local credentials
+*.key
+*.env
+.private/
+cloud.json
+accounts.json
+credentials.json
+last-good.json
+latest.json
+relay.conf
+relay.known_hosts

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "accounts": [
+    {"id": 101, "platform": "openai", "via": "relay", "collector": "codex_auth", "name": "Codex · alex@example.invalid"},
+    {"id": 102, "platform": "openai", "via": "relay", "collector": "codex_auth", "name": "Codex · blake@example.invalid"},
+    {"id": 103, "platform": "openai", "via": "relay", "collector": "codex_auth", "name": "Codex · casey@example.invalid"},
+    {"platform": "antigravity", "via": "manager", "name": "Gemini · 共享额度 · alex@example.invalid"},
+    {"platform": "antigravity", "via": "manager", "name": "Gemini · 共享额度 · blake@example.invalid"},
+    {"platform": "antigravity", "via": "manager", "name": "Gemini · 共享额度 · casey@example.invalid"},
+    {"id": 104, "platform": "kimi", "via": "relay", "collector": "kimi_mine", "name": "Kimi · 主账号", "user_id": "verified-account-id"},
+    {"id": 105, "platform": "kimi", "via": "bar", "collector": "kimi_shared", "name": "Kimi · 副账号"},
+    {"id": 106, "platform": "minimax", "via": "key", "collector": "minimax", "name": "MiniMax"}
+  ]
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=Sync AI Quota Monitor public mirror pages to GitHub Pages
+After=network-online.target ai-quota-monitor.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+EnvironmentFile=/etc/ai-quota-monitor/mirror.env
+ExecStart=/usr/bin/python3 -B /opt/ai-quota-monitor/current/deploy/cloud/sync-github-mirror.py
+UMask=0077
+TimeoutStartSec=210

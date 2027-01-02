@@ -28,11 +28,12 @@ import threading
 from pathlib import Path
 
 import agy_quota
+import cloud_client
 import kimi_quota
 import sub2api_quota
 
 HOME = Path.home()
-LOG_CSV = Path(__file__).with_name("quota-log.csv")
+LOG_CSV = Path(os.environ.get("QUOTA_LOG_CSV", Path(__file__).with_name("quota-log.csv")))
 PUBLIC_HIDDEN_ACCOUNTS_PATH = Path(os.environ.get(
     "QUOTA_PUBLIC_HIDDEN_ACCOUNTS",
     str(HOME / ".cache/ai-quota-monitor/public-hidden-accounts.json"),
@@ -204,7 +205,10 @@ def _merge_kimi_local(rows: list[dict], local_rows: list[dict]) -> list[dict]:
     return merged
 
 
-def collect(*, retry_attempts: int = 0, retry_delay: float = 0) -> list[dict]:
+def collect(*, retry_attempts: int = 0, retry_delay: float = 0,
+            cloud_host: str | None = None) -> list[dict]:
+    if cloud_host:
+        return cloud_client.remote(cloud_host, "check")["rows"]
     config = sub2api_quota.load_config()
     if config is None:
         raise sub2api_quota.ConfigError("尚未配置 Sub2API 额度数据源")
@@ -406,10 +410,11 @@ def _alerts_html(alerts: list[dict]) -> str:
 
 # ---------- 输出 ----------
 
-def render(rows: list[dict]) -> str:
+def render(rows: list[dict], *, stamp: str | None = None) -> str:
     rows = _sort_rows(_visible_quota_rows(rows))
     alerts = _alerts(rows)
-    lines = [f"# AI 额度快照 {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} · 按剩余从小到大", ""]
+    stamp = stamp or dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [f"# AI 额度快照 {stamp} · 按剩余从小到大", ""]
     for r in rows:
         if r.get("status") != "ok":
             lines.append(f"- **{r['name']}**：{r['status']}")
@@ -1032,12 +1037,12 @@ def _ledger_table_html(ledger: list[dict], pub) -> str:
     if len(recent_items) > limit:
         toggle_html = (
             f'<div class="ledger-footer">'
-            f'<button type="button" class="ledger-toggle" id="ledgerToggle" '
+            f'<button type="button" class="ledger-toggle" id="ledgerToggle" aria-expanded="false" '
             f'data-total="{len(recent_items)}" data-limit="{limit}">'
             f'展开全部 {len(recent_items)} 笔明细 ↓</button></div>'
             '<script>(()=>{const btn=document.getElementById("ledgerToggle");if(!btn)return;'
             'let expanded=false;btn.addEventListener("click",()=>{'
-            'expanded=!expanded;'
+            'expanded=!expanded;btn.setAttribute("aria-expanded",String(expanded));'
             'document.querySelectorAll("tr.ledger-extra").forEach(tr=>{tr.hidden=!expanded;});'
             'btn.textContent=expanded?"收起历史明细 ↑":`展开全部 ${btn.dataset.total} 笔明细 ↓`;'
             '});})();</script>'
@@ -1525,20 +1530,40 @@ def _mark_url(filename: str, *, embedded: bool) -> str:
     return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
 
 
+CLOUD_SITE_URL = "https://ops.insistgang.top/ai-quota-monitor/"
+PAGE_FILES = {"overview": "index.html", "history": "history.html", "subscriptions": "subscriptions.html"}
+
+
+def _mirror_notice(page: str) -> str:
+    """公开镜像页顶部指向云端看板的入口，镜像本身不提供刷新接口。"""
+    href = CLOUD_SITE_URL + ("" if page == "overview" else PAGE_FILES[page])
+    return (
+        '<div class="mirror-note" style="margin:14px 0 0;padding:10px 14px;'
+        'border:1px solid rgba(255,255,255,.14);border-radius:12px;font-size:12.5px;'
+        'line-height:1.6;color:#c9d1d9;background:rgba(56,139,253,.08)">'
+        '本页是云端每日快照的公开镜像，内容随云端发布同步。实时额度与手动刷新请到'
+        f'<a href="{href}" target="_blank" rel="noopener noreferrer" style="color:#58a6ff">'
+        '云端看板（需登录）↗</a>。</div>'
+    )
+
+
 def _dashboard_page(*, page: str, now: str, title: str, heading: str,
                     detail: str, content: str, demo: bool, public: bool,
-                    site_icons: bool = False) -> str:
+                    site_icons: bool = False, cloud: bool = False,
+                    mirror: bool = False) -> str:
     """Assemble a report strictly from its visible markup and static assets."""
     split = page != "all"
     home = "index.html" if split else "#overview"
     mark = _mark_url("apple-touch-icon.png", embedded=not site_icons)
     favicon = _mark_url("favicon-32.png", embedded=not site_icons)
+    notice = _mirror_notice(page) if mirror else ""
     navigation = _nav_html(page) if split else (
         '<nav class="nav" aria-label="页面导航">'
         '<a href="#overview">额度概览</a><a href="#history">每日消耗</a>'
         '<a href="#subscriptions">订阅账单</a></nav>'
     )
-    freshness = _freshness_html(now, auto_update=page == "overview") if split else ""
+    freshness = (_freshness_html(now, auto_update=page == "overview")
+                 if split and not cloud and not mirror else "")
     interface = _asset("interface.js")
     scripts = []
     style = _asset("page.css")
@@ -1551,8 +1576,12 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
         style += _asset("cost.css")
     if not split:
         scripts.append(_asset("tabs.js"))
+    if cloud:
+        style += _asset("cloud-refresh.css")
+        scripts.append(_asset("cloud-refresh.js"))
     script = "\n".join(scripts)
-    info = "合成数据" if demo else "公开快照" if public else "本机看板"
+    info = ("公开镜像 · 北京时间" if mirror else "云端快照 · 北京时间" if cloud
+            else "合成数据" if demo else "公开快照" if public else "本机看板")
     stamp = "示例时间" if demo else "更新于"
     favicon_ico = '<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">' if site_icons else ""
     return f"""<!doctype html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">
@@ -1569,21 +1598,28 @@ def _dashboard_page(*, page: str, now: str, title: str, heading: str,
 {navigation}<div class="links"><a href="https://github.com/insistgang/ai-quota-monitor" target="_blank" rel="noopener noreferrer">GitHub ↗</a><button class="theme-button" type="button" title="切换主题" aria-label="切换主题"></button></div></header></div>
 <header class="page-head"><h1>{heading}</h1>
 <div class="ts">{stamp} {now} · {info} · {detail}</div></header>
-<main id="quotaContent">{content}</main>
+{notice}<main id="quotaContent">{content}</main>
 {freshness}
 <script>{script}</script>
 </body></html>"""
 
 
 def render_html(rows: list[dict], path: Path | None = None, live: bool = False,
-                public: bool = False, page: str = "all", demo: bool = False) -> str:
+                public: bool = False, page: str = "all", demo: bool = False,
+                *, cloud_stamp: str | None = None, mirror: bool = False) -> str:
+    if cloud_stamp is not None:
+        if not public or live or demo or page == "all":
+            raise ValueError("cloud pages require the redacted three-page renderer")
+        dt.datetime.strptime(cloud_stamp, "%Y-%m-%d %H:%M:%S")
+    if mirror and cloud_stamp is None:
+        raise ValueError("mirror pages require the cloud publication time")
     if demo and (public or live or page != "all"):
         raise ValueError("demo is a standalone local page")
     if page not in {"all", "overview", "history", "subscriptions"}:
         raise ValueError(f"unknown dashboard page: {page}")
     hidden_names = _public_hidden_codex_names() if public else set()
     replacements = _ordered_replacements(_load_finance_config()) if public else []
-    now = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    now = cloud_stamp or dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     if demo:
         import quota_demo
         now = quota_demo.STAMP
@@ -1663,6 +1699,8 @@ async function poll(){
         )
     html = _dashboard_page(page=page, now=now, title=title, heading=heading,
                            detail=detail, content=content or "暂无记录", demo=demo, public=public,
+                           cloud=cloud_stamp is not None and not mirror,
+                           mirror=mirror,
                            site_icons=bool(public and path and page != "all" and
                                            path.resolve().parent == Path(__file__).resolve().parent / "docs"))
     if path is not None:
@@ -1670,8 +1708,9 @@ async function poll(){
     return html
 
 
-def render_public_site(rows: list[dict], index_path: Path) -> None:
-    """生成 GitHub Pages 的概览、每日消耗和订阅账单三个静态页面。"""
+def render_public_site(rows: list[dict], index_path: Path, *, cloud_stamp: str | None = None,
+                       mirror: bool = False) -> None:
+    """生成脱敏三页。仅 ops 云端页面启用同源刷新接口，公开镜像不带刷新控件。"""
     _public_hidden_codex_names()
     cfg = _load_finance_config()
     finance_path = _resolve_finance_md(cfg)
@@ -1693,7 +1732,14 @@ def render_public_site(rows: list[dict], index_path: Path) -> None:
         "subscriptions": index_path.with_name("subscriptions.html"),
     }
     for page, path in pages.items():
-        render_html(rows, path, public=True, page=page)
+        render_html(rows, path, public=True, page=page, cloud_stamp=cloud_stamp, mirror=mirror)
+
+
+def render_public_mirror(rows: list[dict], index_path: Path, *, cloud_stamp: str) -> None:
+    """公开镜像：同一批云端快照的脱敏三页，只能由云端发布时戳渲染。"""
+    if cloud_stamp is None:
+        raise ValueError("mirror pages require the cloud publication time")
+    render_public_site(rows, index_path, cloud_stamp=cloud_stamp, mirror=True)
 
 
 # ---------- 本地服务模式 ----------
@@ -1705,7 +1751,7 @@ _STATE_LOCK = threading.Lock()
 def _refresh_state(log: bool = True) -> None:
     try:
         try:
-            rows = collect()
+            rows = collect(cloud_host=cloud_client.configured_host())
         except sub2api_quota.ConfigError as exc:
             with _STATE_LOCK:
                 if not _STATE["rows"]:
@@ -1792,14 +1838,15 @@ def serve(port: int = 8788) -> None:
     ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
 
 
-def append_log(rows: list[dict]) -> None:
-    new = not LOG_CSV.exists()
-    with open(LOG_CSV, "a", newline="", encoding="utf-8") as f:
+def append_log(rows: list[dict], *, path: Path | None = None, timestamp: str | None = None) -> None:
+    path = path or LOG_CSV
+    new = not path.exists() or path.stat().st_size == 0
+    with open(path, "a", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         if new:
             w.writerow(["ts", "name", "status", "used_pct", "used_text", "reset", "fiveh_text",
                         "window_kind"])
-        ts = dt.datetime.now().isoformat(timespec="seconds")
+        ts = timestamp or dt.datetime.now().isoformat(timespec="seconds")
         for r in rows:
             status = "stale" if r.get("stale") else r["status"]
             w.writerow([ts, r["name"], status, r.get("used_pct", ""),
@@ -1841,6 +1888,7 @@ def main() -> int:
         return 0
     try:
         rows = collect(
+            cloud_host=cloud_client.configured_host(),
             retry_attempts=max(0, args.retry_failures),
             retry_delay=max(0, args.retry_delay),
         )
